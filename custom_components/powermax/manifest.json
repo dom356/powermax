@@ -4,7 +4,6 @@
   "codeowners": ["@dom356"],
   "config_flow": true,
   "dependencies": [],
-  "after_dependencies": ["forecast_solar"],
   "documentation": "https://github.com/dom356/powermax",
   "integration_type": "service",
   "iot_class": "calculated",

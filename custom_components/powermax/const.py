@@ -12,6 +12,8 @@ CONF_GRID_POWER_ENTITY = "grid_power_entity"
 CONF_LOAD_ENTITY = "load_entity"
 CONF_PV_ENTITY = "pv_entity"
 CONF_EV_POWER_ENTITY = "ev_power_entity"
+CONF_SOLCAST_ENTITIES = "solcast_entities"
+CONF_SOLCAST_FIELD = "solcast_field"
 CONF_LOAD_INCLUDES_EV = "load_includes_ev"
 CONF_DEFAULT_LOAD_KW = "default_load_kw"
 
@@ -48,6 +50,11 @@ DEFAULTS = {
     CONF_LOAD_ENTITY: "sensor.sigen_plant_total_load_power",
     CONF_PV_ENTITY: "sensor.sigen_plant_pv_power",
     CONF_EV_POWER_ENTITY: "sensor.sigen_ac_charger_charging_power",
+    CONF_SOLCAST_ENTITIES: [
+        "sensor.solcast_pv_forecast_forecast_today",
+        "sensor.solcast_pv_forecast_forecast_tomorrow",
+    ],
+    CONF_SOLCAST_FIELD: "pv_estimate",
     CONF_LOAD_INCLUDES_EV: True,
     CONF_DEFAULT_LOAD_KW: 0.5,
     CONF_EMS_SELECT: "select.sigen_plant_remote_ems_control_mode",

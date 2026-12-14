@@ -6,46 +6,31 @@ import pytest
 from custom_components.powermax.core.accumulator import SlotAccumulator, prune
 from custom_components.powermax.core.load_forecast import forecast_load_kw, history_days
 from custom_components.powermax.core.models import SlotRecord
-from custom_components.powermax.core.solar_forecast import parse_wh_period, pv_for_slots
+from custom_components.powermax.core.solar_forecast import (
+    merge_forecasts,
+    parse_detailed_forecast,
+    pv_for_slots,
+)
 
 SYD = ZoneInfo("Australia/Sydney")
 
-def test_forecast_solar_period_energy_becomes_average_power():
-    # value at a timestamp = Wh over the period ENDING at that timestamp
-    wh = {
-        datetime(2026, 7, 6, 7, 0, tzinfo=SYD): 0,
-        datetime(2026, 7, 6, 8, 0, tzinfo=SYD): 1500,  # 07:00-08:00 -> 1.5 kW
-        datetime(2026, 7, 6, 9, 0, tzinfo=SYD): 3000,  # 08:00-09:00 -> 3.0 kW
-        "bad": 5,
-    }
-    periods = parse_wh_period(wh)
-    assert len(periods) == 2
-    starts = [datetime(2026, 7, 6, 7, 55, tzinfo=SYD), datetime(2026, 7, 6, 8, 0, tzinfo=SYD),
-              datetime(2026, 7, 6, 8, 55, tzinfo=SYD), datetime(2026, 7, 6, 9, 0, tzinfo=SYD)]
-    vals, missing = pv_for_slots(periods, starts, 5)
-    assert vals == [pytest.approx(1.5), pytest.approx(3.0), pytest.approx(3.0), 0.0]
-    assert missing == 1  # 09:00 is beyond the forecast
+SOLCAST = [
+    {"period_start": "2026-07-06T08:00:00+10:00", "pv_estimate": 1.5, "pv_estimate10": 1.0, "pv_estimate90": 2.0},
+    {"period_start": "2026-07-06T08:30:00+10:00", "pv_estimate": 2.5, "pv_estimate10": 2.0, "pv_estimate90": 3.0},
+    {"period_start": "bad", "pv_estimate": 9},
+    {"pv_estimate": 9},
+]
 
 
-def test_forecast_solar_energy_is_conserved_across_irregular_periods():
-    # sunrise point at 07:29 gives a short first period, as the real API does
-    wh = {
-        "2026-07-06T07:29:00+10:00": 0,
-        "2026-07-06T08:00:00+10:00": 400,  # 31 min
-        "2026-07-06T09:00:00+10:00": 1200,
-    }
-    periods = parse_wh_period(wh)
-    starts = [datetime(2026, 7, 6, 7, 29, tzinfo=SYD) + timedelta(minutes=5 * i) for i in range(18)]
-    vals, _ = pv_for_slots(periods, starts, 5)
-    total_wh = sum(v * 5 / 60 * 1000 for v in vals)
-    assert total_wh == pytest.approx(1600, rel=0.02)
-
-
-def test_forecast_solar_naive_timestamps_use_given_zone_and_empty_input_is_safe():
-    assert parse_wh_period(None) == [] and parse_wh_period({}) == []
-    naive = {datetime(2026, 7, 6, 7, 0): 0, datetime(2026, 7, 6, 8, 0): 1000}
-    (start, end, kw), = parse_wh_period(naive, default_tz=SYD)
-    assert start == datetime(2026, 7, 6, 7, 0, tzinfo=SYD).astimezone(timezone.utc) and kw == 1.0
+def test_solcast_parse_and_lookup():
+    f = parse_detailed_forecast(SOLCAST)
+    assert len(f) == 2
+    starts = [datetime(2026, 7, 6, 8, 0, tzinfo=SYD), datetime(2026, 7, 6, 8, 30, tzinfo=SYD),
+              datetime(2026, 7, 6, 9, 0, tzinfo=SYD)]
+    vals, missing = pv_for_slots(f, starts)
+    assert vals == [1.5, 2.5, 0.0] and missing == 1
+    assert pv_for_slots(parse_detailed_forecast(SOLCAST, "pv_estimate10"), starts)[0][0] == 1.0
+    assert merge_forecasts(f, {datetime(2026, 7, 6, 0, tzinfo=timezone.utc): 1.0})
 
 
 def test_accumulator_integrates_and_flushes():
@@ -134,3 +119,11 @@ def test_load_forecast_smooths_neighbouring_five_minute_slots():
     out, _ = forecast_load_kw(recs, [datetime(2026, 7, 14, 12, 5, tzinfo=SYD)], 0.4, now=now)
     # 12:05 Sydney == 02:05 UTC (winter): the 02:00 spike is averaged in, not ignored
     assert 1.0 < out[0] < 3.0
+
+
+def test_solcast_half_hour_value_is_held_across_five_minute_slots():
+    start = datetime(2026, 7, 6, 1, 0, tzinfo=timezone.utc)
+    forecast = {start: 2.4, start + timedelta(minutes=30): 1.2}
+    slots = [start + timedelta(minutes=5 * i) for i in range(12)]
+    values, missing = pv_for_slots(forecast, slots)
+    assert values == [2.4] * 6 + [1.2] * 6 and missing == 0

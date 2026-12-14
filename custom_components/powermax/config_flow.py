@@ -50,6 +50,8 @@ from .const import (
     CONF_PV_ENTITY,
     CONF_REMOTE_EMS_SWITCH,
     CONF_SOC_ENTITY,
+    CONF_SOLCAST_ENTITIES,
+    CONF_SOLCAST_FIELD,
     DEFAULTS,
     DOMAIN,
 )
@@ -94,6 +96,10 @@ def _schema(step: str, d: dict[str, Any]) -> vol.Schema:
                 _field(CONF_PV_ENTITY, d): _ent("sensor"),
                 _field(CONF_EV_POWER_ENTITY, d): _ent("sensor"),
                 _field(CONF_LOAD_INCLUDES_EV, d): bool,
+                _field(CONF_SOLCAST_ENTITIES, d): _ent("sensor", multiple=True),
+                _field(CONF_SOLCAST_FIELD, d): SelectSelector(
+                    SelectSelectorConfig(options=["pv_estimate", "pv_estimate10", "pv_estimate90"])
+                ),
                 _field(CONF_DEFAULT_LOAD_KW, d): _num(0, 20, 0.05, "kW"),
             }
         )

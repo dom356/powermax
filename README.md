@@ -5,7 +5,7 @@ around a time-of-use tariff, to minimise the electricity bill.
 
 Every 5 minutes it:
 
-1. Reads battery state of charge, the Forecast.Solar solar forecast, the tariff, and a load forecast
+1. Reads battery state of charge, the Solcast solar forecast, the tariff, and a load forecast
    built from its own recorded history.
 2. Solves a 24-hour, **5-minute-resolution** (288-slot) optimisation (a linear / mixed-integer program, solved
    with HiGHS) for grid import, grid export, battery charge/discharge and EV charging.
@@ -31,7 +31,7 @@ When you turn the switch back on, PowerMax returns the battery to *Maximum Self 
 but only if PowerMax itself had changed the mode. It never touches hardware it hasn't changed.
 It does not stop an EV charge that is already running.
 
-If planning fails (for example Forecast.Solar is unavailable) for more than an hour while live, the
+If planning fails (for example Solcast is unavailable) for more than an hour while live, the
 battery is returned to *Maximum Self Consumption*.
 
 ## Install
@@ -44,7 +44,7 @@ The icon is shipped in `custom_components/powermax/brand/` (shown by Home Assist
 
 Prerequisites: the [Sigenergy Local Modbus](https://github.com/TypQxQ/Sigenergy-Local-Modbus)
 integration (with read-only mode turned off, and the control entities enabled) and the
-core [Forecast.Solar](https://www.home-assistant.io/integrations/forecast_solar/) integration, set up with your array's details. Add it once per roof plane; PowerMax sums all loaded entries.
+[Solcast PV Forecast](https://github.com/BJReplay/ha-solcast-solar) integration.
 
 ## Setup
 
@@ -53,7 +53,7 @@ The setup flow has five screens. Defaults are pre-filled from the entity names y
 
 | Screen | What you provide |
 |---|---|
-| Sensors | SoC, battery power (+charge), grid power (+import), house load, PV power, EV charger power, fallback load |
+| Sensors | SoC, battery power (+charge), grid power (+import), house load, PV power, EV charger power, Solcast sensors, fallback load |
 | Controls | Remote EMS mode select, optional Remote EMS switch, backup SoC number, optional ESS maximum charging / discharging power limit numbers, the three mode names, EV start/stop buttons, EV current number |
 | Battery | Usable capacity (kWh), max charge and discharge (kW), round-trip efficiency, minimum SoC, wear cost |
 | EV charger | Voltage, phases (default 1: single phase), minimum current |
@@ -162,11 +162,7 @@ panel and the plan tables use core cards only.
   same day type (weekday / weekend) over the last 28 days of recorded history, excluding EV charging. Until history exists it uses the
   fallback load you configured. History starts accumulating from first start-up; it is not
   back-filled from the Home Assistant recorder.
-- **Solar**: Forecast.Solar's energy-per-period forecast (`wh_period`, the data the Home Assistant
-  Energy dashboard uses). Each period's energy is spread evenly across the period, and each
-  5-minute slot takes the time-weighted average. Free-tier data is hourly, so the forecast is
-  smoother than reality. Slots beyond the forecast are treated as 0 kW. Forecast.Solar has no
-  low/high estimate, so there is no pessimistic option.
+- **Solar**: Solcast `detailedForecast` (30-minute average kW, held constant across the six 5-minute slots it covers). Missing slots are treated as 0 kW.
 - **Battery**: efficiency applied as √round-trip each way. The planner will not discharge below
   the greater of your minimum SoC and the backup SoC number. Energy left in the battery at the
   end of the horizon is valued at the mean import price times the discharge efficiency, so it
@@ -223,7 +219,6 @@ Home Assistant imports; the rest is the Home Assistant layer.
 |---|---|
 | Sigenergy Local Modbus, entity reference: https://github.com/TypQxQ/Sigenergy-Local-Modbus/blob/main/docs/MODBUS_ENTITIES.md | EMS mode option names, charger entities, sign conventions, backup SoC, ESS maximum charging/discharging power limits and the "Apply ESS and PV limits in all EMS modes" behaviour |
 | Sigenergy Local Modbus, usage guide: https://github.com/TypQxQ/Sigenergy-Local-Modbus/blob/main/docs/USAGE.md | Remote EMS enable/confirm sequencing, read-only default |
-| Forecast.Solar API estimate: https://doc.forecast.solar/api:estimate | `watt_hours_period` meaning: energy from the previous timestamp to the timestamp in the key |
-| Home Assistant Forecast.Solar integration: https://www.home-assistant.io/integrations/forecast_solar/ | Source of the forecast; PowerMax reads the same `wh_period` data as the Energy dashboard (internal structure, may change between HA versions) |
+| Solcast PV Forecast integration (BJReplay): https://github.com/BJReplay/ha-solcast-solar | `detailedForecast` attribute format (30-minute entries, kW) |
 | PowerSync (architectural inspiration only; no code copied; PolyForm Noncommercial 1.0.0): https://github.com/bolagnaise/PowerSync | Overall design: LP planner, load estimator, executor, plan dashboard |
 | HiGHS solver: https://highs.dev | Optimiser |

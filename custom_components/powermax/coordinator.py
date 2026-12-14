@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
@@ -36,6 +36,8 @@ from .const import (
     CONF_MIN_SOC_PCT,
     CONF_PV_ENTITY,
     CONF_SOC_ENTITY,
+    CONF_SOLCAST_ENTITIES,
+    CONF_SOLCAST_FIELD,
     DEFAULTS,
     DOMAIN,
     EV_CONTROL_INTERVAL_S,
@@ -63,13 +65,12 @@ from .core.models import (
     SlotRecord,
 )
 from .core.optimizer import optimise
-from .core.solar_forecast import parse_wh_period, pv_for_slots
+from .core.solar_forecast import merge_forecasts, parse_detailed_forecast, pv_for_slots
 from .core.tariff import Tariff, TariffError, TariffSchedule, parse_tariff
 from .executor import EV_CHARGING_THRESHOLD_KW, Decision, Executor
 
 _LOGGER = logging.getLogger(__name__)
 _BAD = (STATE_UNAVAILABLE, STATE_UNKNOWN, None)
-FORECAST_SOLAR_DOMAIN = "forecast_solar"
 SAVE_DELAY_S = 30
 EV_PLAN_MAX_AGE_S = 900  # ignore a plan older than this for live EV control
 
@@ -349,43 +350,26 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             True, min_kw, max_kw, s.ev_remaining_kwh, len(starts), max(0.0, s.ev_max_price)
         )
 
-    def solar_forecast_kw(self, starts: list[datetime]) -> tuple[list[float], int]:
-        """Forecast.Solar PV power per slot, summed over all its loaded config entries.
-
-        Reads the same ``wh_period`` data the Home Assistant Energy dashboard
-        uses from the Forecast.Solar integration (energy per period, kWh/period
-        ending at each timestamp). Several entries (one per roof plane) are summed.
-        """
-        entries = [
-            e
-            for e in self.hass.config_entries.async_entries(FORECAST_SOLAR_DOMAIN)
-            if e.state is ConfigEntryState.LOADED
-        ]
-        if not entries:
-            raise PlanError("Forecast.Solar integration is not set up or not loaded")
-        totals = [0.0] * len(starts)
-        missing = 0
-        found = False
-        for entry in entries:
-            wh_period = getattr(getattr(entry.runtime_data, "data", None), "wh_period", None)
-            periods = parse_wh_period(wh_period)
-            if not periods:
-                continue
-            found = True
-            values, miss = pv_for_slots(periods, starts, SLOT_MINUTES)
-            totals = [a + b for a, b in zip(totals, values)]
-            missing = max(missing, miss)
-        if not found:
-            raise PlanError("Forecast.Solar has no forecast data yet")
-        return totals, missing
-
     def build_inputs(self, now: datetime) -> tuple[PlanInputs, str, int]:
         cfg = self.config
         first = slot_floor(now)
         utc_starts = [first + timedelta(minutes=SLOT_MINUTES * i) for i in range(PLAN_SLOTS)]
         starts = [dt_util.as_local(s) for s in utc_starts]
 
-        pv, missing = self.solar_forecast_kw(starts)
+        # solar forecast
+        series = []
+        for entity_id in cfg[CONF_SOLCAST_ENTITIES]:
+            state = self.hass.states.get(entity_id)
+            if state is not None:
+                series.append(
+                    parse_detailed_forecast(
+                        state.attributes.get("detailedForecast"), cfg[CONF_SOLCAST_FIELD]
+                    )
+                )
+        forecast = merge_forecasts(*series)
+        if not forecast:
+            raise PlanError("Solcast forecast unavailable (no detailedForecast data)")
+        pv, missing = pv_for_slots(forecast, starts)
 
         # battery state
         soc_state = self._state(CONF_SOC_ENTITY)

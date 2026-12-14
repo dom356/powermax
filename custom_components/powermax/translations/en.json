@@ -3,7 +3,7 @@
     "step": {
       "telemetry": {
         "title": "Sensors",
-        "description": "Sensors PowerMax reads. Defaults assume the Sigenergy Local Modbus integration; confirm each against your Home Assistant. The solar forecast comes from the Forecast.Solar integration automatically.",
+        "description": "Sensors PowerMax reads. Defaults assume the Sigenergy Local Modbus integration; confirm each against your Home Assistant.",
         "data": {
           "soc_entity": "Battery state of charge sensor",
           "battery_power_entity": "Battery power sensor (+ charge / − discharge)",
@@ -12,6 +12,8 @@
           "pv_entity": "Solar (PV) power sensor",
           "ev_power_entity": "EV charger power sensor",
           "load_includes_ev": "House load sensor includes the EV charger",
+          "solcast_entities": "Solcast daily forecast sensors (today, tomorrow, ...)",
+          "solcast_field": "Solcast estimate to plan with",
           "default_load_kw": "Fallback house load until history exists"
         }
       },
@@ -71,7 +73,7 @@
     "step": {
       "telemetry": {
         "title": "Sensors",
-        "description": "Sensors PowerMax reads. Defaults assume the Sigenergy Local Modbus integration; confirm each against your Home Assistant. The solar forecast comes from the Forecast.Solar integration automatically.",
+        "description": "Sensors PowerMax reads. Defaults assume the Sigenergy Local Modbus integration; confirm each against your Home Assistant.",
         "data": {
           "soc_entity": "Battery state of charge sensor",
           "battery_power_entity": "Battery power sensor (+ charge / − discharge)",
@@ -80,6 +82,8 @@
           "pv_entity": "Solar (PV) power sensor",
           "ev_power_entity": "EV charger power sensor",
           "load_includes_ev": "House load sensor includes the EV charger",
+          "solcast_entities": "Solcast daily forecast sensors (today, tomorrow, ...)",
+          "solcast_field": "Solcast estimate to plan with",
           "default_load_kw": "Fallback house load until history exists"
         }
       },

@@ -1,4 +1,3 @@
 pytest-homeassistant-custom-component
 highspy>=1.7.0
 pyyaml
-forecast-solar==4.0.0  # lets HA import its Forecast.Solar component in tests

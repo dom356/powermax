@@ -1,81 +1,67 @@
-"""Turn Forecast.Solar energy-per-period data into per-slot average power.
+"""Parse Solcast (BJReplay ha-solcast-solar) forecast attributes.
 
-Forecast.Solar's ``watt_hours_period`` maps a timestamp to the energy (Wh)
-produced over the period *from the previous timestamp to that timestamp*
-(https://doc.forecast.solar/api:estimate). Timestamps are not evenly spaced:
-the free tier is hourly, with extra points at sunrise and sunset. Each period's
-energy is spread evenly over the period (a constant average power), and each
-plan slot takes the time-weighted average of the periods it overlaps.
+The daily forecast sensors expose a ``detailedForecast`` attribute: a list of
+30-minute entries ``{"period_start": ISO-8601 with offset, "pv_estimate": kW,
+"pv_estimate10": kW, "pv_estimate90": kW}`` where the values are average power
+(kW) over the period.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import datetime, timedelta, timezone
+from collections.abc import Iterable, Mapping
+from datetime import datetime, timezone
+from typing import Any
 
-# (period start, period end, average kW), UTC, sorted by start
-Period = tuple[datetime, datetime, float]
+VALID_FIELDS = ("pv_estimate", "pv_estimate10", "pv_estimate90")
 
 
-def parse_wh_period(
-    wh_period: Mapping[datetime | str, float] | None,
-    default_tz: timezone | None = None,
-) -> list[Period]:
-    """Convert {period-end timestamp: Wh} to periods. Malformed entries are skipped.
-
-    The first timestamp has no known period start, so it only serves as the
-    start of the second period. Timestamps without an offset are read in
-    ``default_tz``, UTC if not given: the Home Assistant integration's client
-    requests ``time=utc`` from the API.
-    """
-    points: list[tuple[datetime, float]] = []
-    for key, value in (wh_period or {}).items():
+def parse_detailed_forecast(
+    entries: Iterable[Mapping[str, Any]] | None,
+    field: str = "pv_estimate",
+) -> dict[datetime, float]:
+    """Return {slot start (UTC): average kW}. Malformed entries are skipped."""
+    if field not in VALID_FIELDS:
+        raise ValueError(f"field must be one of {VALID_FIELDS}")
+    result: dict[datetime, float] = {}
+    for entry in entries or []:
         try:
-            ts = datetime.fromisoformat(key) if isinstance(key, str) else key
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=default_tz or timezone.utc)
-            points.append((ts.astimezone(timezone.utc), max(0.0, float(value))))
-        except (TypeError, ValueError, AttributeError):
+            start = entry["period_start"]
+            if isinstance(start, str):
+                start = datetime.fromisoformat(start)
+            if start.tzinfo is None:
+                continue  # cannot place an offset-less timestamp reliably
+            value = float(entry[field])
+        except (KeyError, TypeError, ValueError):
             continue
-    points.sort(key=lambda p: p[0])
+        result[start.astimezone(timezone.utc)] = max(0.0, value)
+    return result
 
-    periods: list[Period] = []
-    for (prev_ts, _), (ts, wh) in zip(points, points[1:]):
-        hours = (ts - prev_ts).total_seconds() / 3600.0
-        if hours <= 0:
-            continue
-        periods.append((prev_ts, ts, wh / 1000.0 / hours))
-    return periods
+
+def merge_forecasts(*series: dict[datetime, float]) -> dict[datetime, float]:
+    merged: dict[datetime, float] = {}
+    for item in series:
+        merged.update(item)
+    return merged
 
 
 def pv_for_slots(
-    periods: list[Period], starts: list[datetime], slot_minutes: int
+    forecast: dict[datetime, float], starts: list[datetime]
 ) -> tuple[list[float], int]:
-    """Average kW for each slot. Returns (values, number of slots with no data).
+    """Look up kW for each slot start. Returns (values, number of missing slots).
 
-    A slot not fully covered by forecast periods counts as missing, and the
-    uncovered part is treated as 0 kW (conservative: no solar assumed).
+    Solcast periods are 30 minutes long, so each plan slot takes the value of the
+    forecast period that contains it (a 30-minute average held across the six
+    5-minute slots). Missing slots are treated as 0 kW (conservative: no solar
+    assumed).
     """
     values: list[float] = []
     missing = 0
-    span = timedelta(minutes=slot_minutes)
-    idx = 0
     for start in starts:
-        s = start.astimezone(timezone.utc)
-        e = s + span
-        while idx < len(periods) and periods[idx][1] <= s:
-            idx += 1  # periods are sorted; skip those entirely before this slot
-        covered = 0.0
-        energy = 0.0
-        j = idx
-        while j < len(periods) and periods[j][0] < e:
-            p_start, p_end, kw = periods[j]
-            overlap = (min(e, p_end) - max(s, p_start)).total_seconds()
-            if overlap > 0:
-                covered += overlap
-                energy += kw * overlap
-            j += 1
-        values.append(energy / span.total_seconds())
-        if covered < span.total_seconds() - 1e-6:
+        utc = start.astimezone(timezone.utc)
+        key = utc.replace(minute=(utc.minute // 30) * 30, second=0, microsecond=0)
+        if key in forecast:
+            values.append(forecast[key])
+        else:
+            values.append(0.0)
             missing += 1
     return values, missing

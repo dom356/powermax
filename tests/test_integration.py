@@ -1,11 +1,9 @@
 """End-to-end tests inside a Home Assistant test instance."""
 
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 from homeassistant import config_entries
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
@@ -22,20 +20,18 @@ OPTIONS = [
 
 
 def _forecast(hass: HomeAssistant, kw: float = 3.0) -> None:
-    """Flat 10:00-16:00 solar for today and tomorrow as Forecast.Solar's wh_period.
-
-    Each key is the END of an hourly period and the value is the Wh in that period.
-    """
+    """Flat midday solar for today and tomorrow in Solcast's attribute format."""
     midnight = dt_util.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    wh_period = {}
-    for day in (0, 1):
-        for hour in range(1, 25):
-            end = midnight + timedelta(days=day, hours=hour)
-            wh_period[end] = kw * 1000.0 if 11 <= hour <= 16 else 0.0
-    entry = MockConfigEntry(domain="forecast_solar", title="Roof")
-    entry.add_to_hass(hass)
-    entry.runtime_data = SimpleNamespace(data=SimpleNamespace(wh_period=wh_period))
-    entry.mock_state(hass, ConfigEntryState.LOADED)
+    for name, day in (("today", 0), ("tomorrow", 1)):
+        entries = []
+        for i in range(48):
+            start = midnight + timedelta(days=day, minutes=30 * i)
+            midday = 20 <= i < 32
+            entries.append({"period_start": start.isoformat(),
+                            "pv_estimate": kw if midday else 0.0,
+                            "pv_estimate10": 0.0, "pv_estimate90": kw})
+        hass.states.async_set(f"sensor.solcast_pv_forecast_forecast_{name}", "10",
+                              {"detailedForecast": entries, "unit_of_measurement": "kWh"})
 
 
 def _entities(hass: HomeAssistant, soc: str = "40", ems: str = "Maximum Self Consumption") -> None:
@@ -331,21 +327,12 @@ async def test_turning_plan_only_on_never_touches_hardware_if_nothing_written(ha
 
 async def test_missing_forecast_reports_error_and_keeps_going(hass, calls):
     entry = await _setup(hass, calls)
-    for e in hass.config_entries.async_entries("forecast_solar"):
-        e.mock_state(hass, ConfigEntryState.NOT_LOADED)
+    for name in ("today", "tomorrow"):
+        hass.states.async_set(f"sensor.solcast_pv_forecast_forecast_{name}", "unavailable", {})
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get("sensor.powermax_plan").state in ("stale", "error")
-    assert "Forecast.Solar" in hass.states.get("sensor.powermax_plan").attributes["error"]
-
-
-async def test_plan_uses_forecast_solar_data(hass, calls):
-    entry = await _setup(hass, calls)
-    slots = hass.states.get("sensor.powermax_plan").attributes["slots"]
-    plan = [x for x in slots if x["kind"] == "plan"]
-    assert max(x["pv"] for x in plan) == pytest.approx(3.0)
-    noon = [x for x in plan if dt_util.parse_datetime(x["t"]).hour == 13]
-    assert noon and all(x["pv"] == pytest.approx(3.0) for x in noon)
+    assert "Solcast" in hass.states.get("sensor.powermax_plan").attributes["error"]
 
 
 async def test_set_tariff_service_adds_version(hass, calls):
@@ -372,7 +359,7 @@ async def test_config_flow_end_to_end(hass):
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {
         k: DEFAULTS[k] for k in (
             "soc_entity", "battery_power_entity", "grid_power_entity", "load_entity", "pv_entity",
-            "ev_power_entity", "load_includes_ev", "default_load_kw")})
+            "ev_power_entity", "load_includes_ev", "solcast_entities", "solcast_field", "default_load_kw")})
     assert result["step_id"] == "controls"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {
         k: DEFAULTS[k] for k in (
