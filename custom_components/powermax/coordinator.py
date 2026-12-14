@@ -61,7 +61,7 @@ from .const import (
 )
 from .core.accumulator import SlotAccumulator, prune, slot_floor
 from .core.ev_follow import SolarFollower
-from .core.load_forecast import forecast_load_kw, history_days
+from .core.load_forecast import LOOKBACK_DAYS, forecast_load_kw, history_days
 from .core.models import (
     SLOT_HOURS,
     SLOT_MINUTES,
@@ -196,6 +196,8 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             self.settings.ev_soc_remaining_kwh = None
         if (raw := await self._history_store.async_load()) is not None:
             self.history = [SlotRecord.from_dict(r) for r in raw.get("records", [])]
+        self._stats_cache: list[tuple[datetime, float]] | None = None
+        self._stats_at: datetime | None = None
         if (raw := await self._tariff_store.async_load()) is not None:
             self.tariffs = TariffSchedule.from_list(raw.get("versions", []))
         if not self.tariffs.versions and (initial := self.config.get(CONF_INITIAL_TARIFF)):
@@ -269,6 +271,54 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
         """Minimum battery SOC to plan to: the dashboard setting, else the configured value."""
         value = self.settings.battery_min_soc_pct
         return float(value if value is not None else self.config[CONF_MIN_SOC_PCT])
+
+    async def _async_load_statistics(self, now: datetime) -> list[tuple[datetime, float]]:
+        """Hourly mean house load from Home Assistant's long-term statistics.
+
+        Fetched at most once an hour. The EV charger's mean is subtracted when the
+        load sensor includes it. Returns [] if the recorder or statistics are not
+        available, in which case the forecast falls back as before.
+        """
+        if (
+            self._stats_at is not None
+            and now - self._stats_at < timedelta(hours=1)
+            and self._stats_cache is not None
+        ):
+            return self._stats_cache
+        load_id = self.config.get(CONF_LOAD_ENTITY)
+        ev_id = self.config.get(CONF_EV_POWER_ENTITY) if self.config[CONF_LOAD_INCLUDES_EV] else None
+        ids = {i for i in (load_id, ev_id) if i}
+        rows: dict[str, list] = {}
+        if load_id:
+            try:
+                from homeassistant.components.recorder import get_instance
+                from homeassistant.components.recorder.statistics import (
+                    statistics_during_period,
+                )
+
+                rows = await get_instance(self.hass).async_add_executor_job(
+                    statistics_during_period,
+                    self.hass,
+                    now - timedelta(days=LOOKBACK_DAYS),
+                    None,
+                    ids,
+                    "hour",
+                    {i: "kW" for i in ids},
+                    {"mean"},
+                )
+            except Exception as err:  # recorder missing or query failed: not fatal
+                _LOGGER.warning("Could not read load statistics: %s", err)
+        ev_by_start = {r["start"]: r.get("mean") or 0.0 for r in rows.get(ev_id, [])} if ev_id else {}
+        out = [
+            (
+                datetime.fromtimestamp(r["start"], timezone.utc),
+                max(0.0, r["mean"] - ev_by_start.get(r["start"], 0.0)),
+            )
+            for r in rows.get(load_id, [])
+            if r.get("mean") is not None
+        ]
+        self._stats_cache, self._stats_at = out, now
+        return out
 
     def _optional_kw(self, entity_key: str) -> float | None:
         """kW from an optional entity, or None (no limit) if unset or unavailable."""
@@ -480,7 +530,9 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             )
         return forecast
 
-    def build_inputs(self, now: datetime) -> tuple[PlanInputs, str, int]:
+    def build_inputs(
+        self, now: datetime, stats: list[tuple[datetime, float]] | None = None
+    ) -> tuple[PlanInputs, str, int]:
         cfg = self.config
         first = slot_floor(now)
         utc_starts = [first + timedelta(minutes=SLOT_MINUTES * i) for i in range(PLAN_SLOTS)]
@@ -535,7 +587,11 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             raise PlanError(str(err)) from err
 
         load, basis = forecast_load_kw(
-            self.history, starts, float(cfg[CONF_DEFAULT_LOAD_KW]), now=now
+            self.history,
+            starts,
+            float(cfg[CONF_DEFAULT_LOAD_KW]),
+            now=now,
+            stats=stats,
         )
         inputs = PlanInputs(
             starts=starts,
@@ -565,7 +621,9 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             updated=now,
         )
         try:
-            inputs, basis, missing = self.build_inputs(now)
+            inputs, basis, missing = self.build_inputs(
+                now, await self._async_load_statistics(now)
+            )
             plan: Plan = await self.hass.async_add_executor_job(optimise, inputs)
         except (PlanError, RuntimeError, ValueError) as err:
             state.error = str(err)

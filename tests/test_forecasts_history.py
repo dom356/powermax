@@ -127,3 +127,30 @@ def test_solcast_half_hour_value_is_held_across_five_minute_slots():
     slots = [start + timedelta(minutes=5 * i) for i in range(12)]
     values, missing = pv_for_slots(forecast, slots)
     assert values == [2.4] * 6 + [1.2] * 6 and missing == 0
+
+
+def test_statistics_fill_slots_with_no_own_history():
+    now = datetime(2026, 7, 14, tzinfo=timezone.utc)
+    starts = [datetime(2026, 7, 14, 12, 0, tzinfo=SYD),  # Tuesday 12:00
+              datetime(2026, 7, 18, 3, 0, tzinfo=SYD)]   # Saturday 03:00
+    stats = []
+    for d in range(1, 14):
+        for h in (12, 3):
+            local = (now - timedelta(days=d)).astimezone(SYD).replace(hour=h, minute=0)
+            stats.append((local, 2.5 if local.weekday() >= 5 else 1.5))
+    out, basis = forecast_load_kw([], starts, 0.4, now=now, stats=stats)
+    assert out == [pytest.approx(1.5), pytest.approx(2.5)]  # weekday / weekend
+    assert "HA statistics" in basis and "default" not in basis
+
+
+def test_own_history_wins_and_statistics_only_fill_gaps():
+    now = datetime(2026, 7, 14, tzinfo=timezone.utc)
+    recs = []
+    for d in range(1, 14):
+        start = (now - timedelta(days=d)).astimezone(SYD).replace(hour=12, minute=0).astimezone(timezone.utc)
+        recs.append(_rec(start, 1.0))
+    starts = [datetime(2026, 7, 14, 12, 0, tzinfo=SYD), datetime(2026, 7, 14, 3, 0, tzinfo=SYD)]
+    stats = [((now - timedelta(days=d)).astimezone(SYD).replace(hour=h, minute=0), 9.0)
+             for d in range(1, 14) for h in (12, 3)]
+    out, _ = forecast_load_kw(recs, starts, 0.4, now=now, stats=stats)
+    assert out == [pytest.approx(1.0), pytest.approx(9.0)]
