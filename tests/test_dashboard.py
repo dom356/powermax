@@ -42,3 +42,36 @@ async def test_deleted_dashboard_is_not_recreated_unless_forced(hass):
 async def test_no_lovelace_is_skipped(hass):
     hass.data.pop("lovelace", None)
     assert (await dash.async_install_dashboard(hass)).startswith("skipped")
+
+
+async def test_dashboard_follows_entity_ids_home_assistant_assigned(hass):
+    """An area-prefixed or renamed entity must not leave the dashboard pointing at nothing."""
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    entry = MockConfigEntry(domain="powermax")
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "sensor", "powermax", "k_plan", config_entry=entry,
+        suggested_object_id="utilities_room_powermax_plan", original_name="Plan",
+    )
+    registry.async_get_or_create(
+        "sensor", "powermax", "k_ev_soc", config_entry=entry,
+        suggested_object_id="utilities_room_powermax_ev_state_of_charge_last_known",
+        original_name="EV state of charge (last known)",
+    )
+    # an unrelated integration's entity must be left alone
+    registry.async_get_or_create(
+        "sensor", "other", "x", suggested_object_id="powermax_battery_action", original_name="Battery action"
+    )
+
+    lovelace = SimpleNamespace(dashboards={})
+    hass.data["lovelace"] = lovelace
+    with patch("homeassistant.components.frontend.async_register_built_in_panel"):
+        assert await dash.async_install_dashboard(hass) == "created"
+        text = str(await lovelace.dashboards["powermax"].async_load(False))
+    assert "sensor.utilities_room_powermax_plan" in text
+    assert "sensor.utilities_room_powermax_ev_state_of_charge_last_known" in text
+    assert "sensor.powermax_plan'" not in text
+    assert "sensor.powermax_battery_action" in text  # not ours, not rewritten

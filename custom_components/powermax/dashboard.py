@@ -14,12 +14,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
+from homeassistant.util import slugify
 from homeassistant.util.yaml import parse_yaml
+
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +38,30 @@ LOVELACE_DASHBOARDS_KEY = "lovelace_dashboards"
 
 def _load_config() -> dict[str, Any]:
     return parse_yaml(DASHBOARD_FILE.read_text(encoding="utf-8"))
+
+
+def _resolve_entity_ids(hass: HomeAssistant, config: dict[str, Any]) -> dict[str, Any]:
+    """Point the dashboard at the entity IDs Home Assistant actually assigned.
+
+    ``dashboard.yaml`` is written with the default IDs (``sensor.powermax_plan``),
+    but Home Assistant may prefix them (for example with the device's area name,
+    ``sensor.utilities_room_powermax_plan``) or the user may have renamed them.
+    Each PowerMax entity is matched by its original name and the ID rewritten.
+    """
+    mapping: dict[str, str] = {}
+    for entry in er.async_get(hass).entities.values():
+        if entry.platform != DOMAIN or not entry.original_name:
+            continue
+        default = f"{entry.domain}.powermax_{slugify(entry.original_name)}"
+        if default != entry.entity_id:
+            mapping[default] = entry.entity_id
+    if not mapping:
+        return config
+    pattern = re.compile(
+        r"(?<![\w.])(" + "|".join(re.escape(k) for k in sorted(mapping, key=len, reverse=True)) + r")(?!\w)"
+    )
+    text = pattern.sub(lambda m: mapping[m.group(1)], json.dumps(config))
+    return json.loads(text)
 
 
 def _digest(config: Any) -> str:
@@ -64,7 +93,7 @@ async def async_install_dashboard(hass: HomeAssistant, force: bool = False) -> s
     if dashboards is None:
         return "skipped: Lovelace is not available"
 
-    config = await hass.async_add_executor_job(_load_config)
+    config = _resolve_entity_ids(hass, await hass.async_add_executor_job(_load_config))
     digest = _digest(config)
     state_store: Store[dict[str, Any]] = Store(hass, 1, STATE_KEY)
     state = await state_store.async_load() or {}
