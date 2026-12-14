@@ -10,6 +10,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -36,7 +37,12 @@ from .const import (
     CONF_MIN_SOC_PCT,
     CONF_PV_ENTITY,
     CONF_SOC_ENTITY,
-    CONF_SOLCAST_ENTITIES,
+    CONF_CAPACITY_ENTITY,
+    CONF_EV_BATTERY_KWH,
+    CONF_EV_SOC_ENTITY,
+    CONF_MAX_CHARGE_ENTITY,
+    CONF_MAX_DISCHARGE_ENTITY,
+    SOLCAST_DOMAIN,
     CONF_SOLCAST_FIELD,
     DEFAULTS,
     DOMAIN,
@@ -65,7 +71,12 @@ from .core.models import (
     SlotRecord,
 )
 from .core.optimizer import optimise
-from .core.solar_forecast import merge_forecasts, parse_detailed_forecast, pv_for_slots
+from .core.solar_forecast import (
+    expand_hourly,
+    merge_forecasts,
+    parse_detailed_forecast,
+    pv_for_slots,
+)
 from .core.tariff import Tariff, TariffError, TariffSchedule, parse_tariff
 from .executor import EV_CHARGING_THRESHOLD_KW, Decision, Executor
 
@@ -89,9 +100,16 @@ class Settings:
     ev_delivered_kwh: float = 0.0  # delivered since ev_energy_needed was set
     ev_ready_by: str = "07:00"
     ev_max_price: float = 0.15  # $/kWh the car is "worth" in solar/cheap mode
+    ev_target_soc_pct: float = 80.0  # used when a car SOC sensor is configured
+    ev_soc_cached_pct: float | None = None  # last valid car SOC (the sensor is often unavailable)
+    ev_soc_cached_at: str | None = None  # ISO time of that reading
+    # Set by the coordinator when the car's SOC drives the request; never persisted
+    ev_soc_remaining_kwh: float | None = None
 
     @property
     def ev_remaining_kwh(self) -> float:
+        if self.ev_soc_remaining_kwh is not None:
+            return self.ev_soc_remaining_kwh
         return max(0.0, self.ev_energy_needed_kwh - self.ev_delivered_kwh)
 
 
@@ -126,6 +144,22 @@ def to_kw(state) -> float | None:
     return value  # kW (or unitless: assumed kW)
 
 
+def to_kwh(state) -> float | None:
+    """Read an energy-capacity sensor and return kWh, honouring its declared unit."""
+    if state is None or state.state in _BAD:
+        return None
+    try:
+        value = float(state.state)
+    except ValueError:
+        return None
+    unit = (state.attributes.get("unit_of_measurement") or "kWh").lower()
+    if unit == "wh":
+        return value / 1000.0
+    if unit == "mwh":
+        return value * 1000.0
+    return value  # kWh (or unitless: assumed kWh)
+
+
 class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         super().__init__(
@@ -148,12 +182,15 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
         self._history_store = Store(hass, 1, f"{DOMAIN}.history")
         self._settings_store = Store(hass, 1, f"{DOMAIN}.settings")
         self.data = PlanState()
+        self.max_charge_kw: float | None = None  # resolved at each plan; used by the executor
+        self.max_discharge_kw: float | None = None
 
     # ------------------------------------------------------------------ lifecycle
     async def async_setup(self) -> None:
         if (raw := await self._settings_store.async_load()) is not None:
             known = {k: v for k, v in raw.items() if k in Settings.__dataclass_fields__}
             self.settings = Settings(**known)
+            self.settings.ev_soc_remaining_kwh = None
         if (raw := await self._history_store.async_load()) is not None:
             self.history = [SlotRecord.from_dict(r) for r in raw.get("records", [])]
         if (raw := await self._tariff_store.async_load()) is not None:
@@ -211,6 +248,47 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
     # --------------------------------------------------------------------- readers
     def _state(self, key: str):
         return self.hass.states.get(self.config[key])
+
+    def _sensor_or_number(self, entity_key: str, number_key: str, reader, label: str) -> float:
+        """Prefer the configured sensor; fall back to the typed-in number."""
+        entity_id = self.config.get(entity_key)
+        if entity_id:
+            value = reader(self.hass.states.get(entity_id))
+            if value is not None and value > 0:
+                return value
+        fallback = self.config.get(number_key)
+        if fallback:
+            return float(fallback)
+        raise PlanError(f"{label}: {entity_id or 'no sensor'} unavailable and no fallback value set")
+
+    def update_ev_soc(self, now: datetime) -> None:
+        """Refresh the cached car SOC and the energy the car still needs.
+
+        The car's sensor is often unavailable (for example while the car sleeps),
+        so the last valid reading is kept and used until a new one arrives.
+        """
+        s, cfg = self.settings, self.config
+        entity_id = cfg.get(CONF_EV_SOC_ENTITY)
+        capacity = cfg.get(CONF_EV_BATTERY_KWH)
+        if not entity_id:
+            s.ev_soc_remaining_kwh = None
+            return
+        state = self.hass.states.get(entity_id)
+        if state is not None and state.state not in _BAD:
+            try:
+                value = float(state.state)
+            except ValueError:
+                value = None
+            if value is not None and 0.0 <= value <= 100.0:
+                if value != s.ev_soc_cached_pct:
+                    s.ev_soc_cached_pct = value
+                    self.schedule_settings_save()
+                s.ev_soc_cached_at = now.isoformat()
+        if s.ev_soc_cached_pct is None or not capacity:
+            s.ev_soc_remaining_kwh = None  # no usable SOC: use the manual kWh request
+            return
+        gap_pct = max(0.0, s.ev_target_soc_pct - s.ev_soc_cached_pct)
+        s.ev_soc_remaining_kwh = gap_pct / 100.0 * float(capacity)
 
     def read_ev_kw(self) -> float | None:
         return to_kw(self._state(CONF_EV_POWER_ENTITY))
@@ -272,6 +350,7 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
         from the grid. Everything else follows live PV minus live house load.
         """
         s, cfg = self.settings, self.config
+        self.update_ev_soc(now)
         if s.ev_mode == EV_MODE_OFF:
             self._follower.reset()
             self.data.ev_live = {}
@@ -350,6 +429,43 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             True, min_kw, max_kw, s.ev_remaining_kwh, len(starts), max(0.0, s.ev_max_price)
         )
 
+    def solcast_sensors(self) -> list[str]:
+        """Every sensor the Solcast integration owns that carries forecast detail."""
+        registry = er.async_get(self.hass)
+        found = []
+        for entry in registry.entities.values():
+            if entry.platform != SOLCAST_DOMAIN or entry.domain != "sensor" or entry.disabled_by:
+                continue
+            state = self.hass.states.get(entry.entity_id)
+            if state is None:
+                continue
+            attrs = state.attributes
+            if attrs.get("detailedForecast") or attrs.get("detailedHourly"):
+                found.append(entry.entity_id)
+        return sorted(found)
+
+    def solcast_forecast(self) -> dict[datetime, float]:
+        """Merge the forecast from all Solcast sensors (today, tomorrow, day 3 ...).
+
+        The half-hourly ``detailedForecast`` is preferred; if the user turned it off in
+        Solcast, the hourly ``detailedHourly`` is used, each hour covering two half hours.
+        """
+        field = self.config[CONF_SOLCAST_FIELD]
+        series = []
+        for entity_id in self.solcast_sensors():
+            attrs = self.hass.states.get(entity_id).attributes
+            if attrs.get("detailedForecast"):
+                series.append(parse_detailed_forecast(attrs["detailedForecast"], field))
+            else:
+                series.append(expand_hourly(parse_detailed_forecast(attrs["detailedHourly"], field)))
+        forecast = merge_forecasts(*series)
+        if not forecast:
+            raise PlanError(
+                "No Solcast forecast found: the Solcast PV Forecast integration is not set up, "
+                "or its detailed forecast attributes are disabled"
+            )
+        return forecast
+
     def build_inputs(self, now: datetime) -> tuple[PlanInputs, str, int]:
         cfg = self.config
         first = slot_floor(now)
@@ -357,19 +473,9 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
         starts = [dt_util.as_local(s) for s in utc_starts]
 
         # solar forecast
-        series = []
-        for entity_id in cfg[CONF_SOLCAST_ENTITIES]:
-            state = self.hass.states.get(entity_id)
-            if state is not None:
-                series.append(
-                    parse_detailed_forecast(
-                        state.attributes.get("detailedForecast"), cfg[CONF_SOLCAST_FIELD]
-                    )
-                )
-        forecast = merge_forecasts(*series)
-        if not forecast:
-            raise PlanError("Solcast forecast unavailable (no detailedForecast data)")
+        forecast = self.solcast_forecast()
         pv, missing = pv_for_slots(forecast, starts)
+        self.update_ev_soc(now)
 
         # battery state
         soc_state = self._state(CONF_SOC_ENTITY)
@@ -379,7 +485,15 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             soc_pct = float(soc_state.state)
         except ValueError:
             raise PlanError(f"{cfg[CONF_SOC_ENTITY]} is not numeric") from None
-        capacity = float(cfg[CONF_CAPACITY_KWH])
+        capacity = self._sensor_or_number(
+            CONF_CAPACITY_ENTITY, CONF_CAPACITY_KWH, to_kwh, "Battery capacity"
+        )
+        max_charge = self._sensor_or_number(
+            CONF_MAX_CHARGE_ENTITY, CONF_MAX_CHARGE_KW, to_kw, "Maximum charge rate"
+        )
+        max_discharge = self._sensor_or_number(
+            CONF_MAX_DISCHARGE_ENTITY, CONF_MAX_DISCHARGE_KW, to_kw, "Maximum discharge rate"
+        )
         reserve_pct = 0.0
         backup = self._state(CONF_BACKUP_SOC_ENTITY)
         if backup is not None and backup.state not in _BAD:
@@ -387,10 +501,11 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
                 reserve_pct = float(backup.state)
             except ValueError:
                 pass
+        self.max_charge_kw, self.max_discharge_kw = max_charge, max_discharge
         battery = BatteryConfig(
             capacity_kwh=capacity,
-            max_charge_kw=float(cfg[CONF_MAX_CHARGE_KW]),
-            max_discharge_kw=float(cfg[CONF_MAX_DISCHARGE_KW]),
+            max_charge_kw=max_charge,
+            max_discharge_kw=max_discharge,
             round_trip_efficiency=float(cfg[CONF_EFFICIENCY_PCT]) / 100.0,
             min_soc_pct=float(cfg[CONF_MIN_SOC_PCT]),
             cycle_cost_per_kwh=float(cfg[CONF_CYCLE_COST]),

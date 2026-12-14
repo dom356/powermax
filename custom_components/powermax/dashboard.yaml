@@ -1,6 +1,7 @@
 # PowerMax dashboard: past 12 hours (actual) and next 24 hours (plan).
 #
-# Install: Settings > Dashboards > Add dashboard > (new, empty) > open it >
+# PowerMax installs this dashboard itself (sidebar entry "PowerMax"). To add it
+# by hand instead: Settings > Dashboards > Add dashboard > (new, empty) > open it >
 # pencil > three-dot menu > Raw configuration editor > paste this file.
 #
 # The charts need the "apexcharts-card" custom card (HACS > Frontend).
@@ -37,6 +38,8 @@ views:
         entities:
           - select.powermax_ev_mode
           - sensor.powermax_ev_target_power
+          - sensor.powermax_ev_state_of_charge_last_known
+          - number.powermax_ev_target_state_of_charge
           - number.powermax_ev_energy_needed
           - time.powermax_ev_ready_by
           - number.powermax_ev_maximum_price

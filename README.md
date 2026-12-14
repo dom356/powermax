@@ -53,10 +53,10 @@ The setup flow has five screens. Defaults are pre-filled from the entity names y
 
 | Screen | What you provide |
 |---|---|
-| Sensors | SoC, battery power (+charge), grid power (+import), house load, PV power, EV charger power, Solcast sensors, fallback load |
+| Sensors | SoC, battery power (+charge), grid power (+import), house load, PV power, EV charger power, optional car battery level, which Solcast estimate to use (pv_estimate / 10 / 90), fallback load |
 | Controls | Remote EMS mode select, optional Remote EMS switch, backup SoC number, optional ESS maximum charging / discharging power limit numbers, the three mode names, EV start/stop buttons, EV current number |
-| Battery | Usable capacity (kWh), max charge and discharge (kW), round-trip efficiency, minimum SoC, wear cost |
-| EV charger | Voltage, phases (default 1: single phase), minimum current |
+| Battery | Capacity, max charge and max discharge sensors (defaults: the Sigenergy `rated` sensors; typed-in fallback values are used if a sensor is unavailable), round-trip efficiency, minimum SoC, wear cost |
+| EV charger | Voltage, phases (default 1: single phase), minimum current, car battery capacity (kWh; only needed with a car battery level sensor) |
 | Tariff | YAML, see below |
 
 Change any of this later from **Configure** on the integration.
@@ -152,9 +152,18 @@ maximum rate if they read "Unknown").
 
 ## Dashboard
 
-Paste [`dashboards/powermax.yaml`](dashboards/powermax.yaml) into a new dashboard's raw
-configuration editor. The charts need the `apexcharts-card` HACS frontend card. The control
-panel and the plan tables use core cards only.
+PowerMax adds a **PowerMax** dashboard to the sidebar itself, once Home Assistant has started
+([`dashboard.yaml`](custom_components/powermax/dashboard.yaml) is its content).
+
+- It is only created in storage mode (the default). Home Assistant has no public API for this, so
+  PowerMax uses the same internals as the Lovelace component; if a Home Assistant release changes
+  them, the log says so and you can paste `dashboard.yaml` into a new dashboard's raw configuration
+  editor instead.
+- A dashboard you have edited is never overwritten; one you have not edited is refreshed when a new
+  PowerMax version changes it. If you delete it, it is not recreated. Run the
+  `powermax.install_dashboard` action to bring it back (this also overwrites your edits).
+- The charts need the `apexcharts-card` HACS frontend card. The control panel and plan tables use
+  core cards only.
 
 ## How the plan is made
 
@@ -162,7 +171,20 @@ panel and the plan tables use core cards only.
   same day type (weekday / weekend) over the last 28 days of recorded history, excluding EV charging. Until history exists it uses the
   fallback load you configured. History starts accumulating from first start-up; it is not
   back-filled from the Home Assistant recorder.
-- **Solar**: Solcast `detailedForecast` (30-minute average kW, held constant across the six 5-minute slots it covers). Missing slots are treated as 0 kW.
+- **Solar**: PowerMax finds every sensor the Solcast integration owns (found through the entity
+  registry, whatever you named them) that carries a `detailedForecast` attribute (the daily
+  sensors: today, tomorrow, day 3 and on) and merges them. It uses the 30-minute average kW,
+  held across the six 5-minute slots it covers. If a sensor only has `detailedHourly`, each hour
+  covers two half-hours. You only choose which estimate to use. Missing slots are treated as 0 kW.
+- **Battery details** come from the Sigenergy rated capacity / charging / discharging sensors, read
+  at every plan (Wh and W are converted). Typed-in values are a fallback.
+- **Car charge target**: with a car battery level sensor and the car's battery capacity set, the
+  energy to add is `(target % − car level) × capacity`, and `number.powermax_ev_target_state_of_charge`
+  sets the target. The car sensor is often unavailable, so the last valid reading is kept and used
+  until a new one arrives (`sensor.powermax_ev_state_of_charge_last_known` shows it and when it was read).
+  While the car's own level is not updating, PowerMax does not estimate the energy delivered, so the
+  remaining figure only falls when the car reports a new level. Without these it uses the manual
+  "EV energy needed" kWh.
 - **Battery**: efficiency applied as √round-trip each way. The planner will not discharge below
   the greater of your minimum SoC and the backup SoC number. Energy left in the battery at the
   end of the horizon is valued at the mean import price times the discharge efficiency, so it
@@ -188,8 +210,8 @@ These are real and unresolved. Review them before enabling live control.
   the "Apply ESS and PV limits in all EMS modes" switch, and say to confirm on yours. PowerMax does
   not touch that switch. If a limit entity is unavailable, PowerMax reports it in
   `sensor.powermax_battery_action` and the battery runs at the inverter's own rate. The default
-  entity IDs for these two numbers were derived from the naming pattern of your other entities,
-  not confirmed: check them on the Controls screen.
+  entity IDs for these two numbers are `number.sigen_plant_ess_max_charging_limit` and
+  `number.sigen_plant_ess_max_discharging_limit`, as supplied by the user.
 - **Charging from PV only is not rate-limited.** A planned partial charge from surplus solar runs
   as Maximum Self Consumption, which stores as much as the inverter allows.
 - **Live EV control and the plan can disagree.** The plan assumes forecast sun for the EV; the
@@ -200,7 +222,7 @@ These are real and unresolved. Review them before enabling live control.
   start/stop presses regardless.
 - **Single battery, single EV, single tariff region** (no demand charges, no controlled loads,
   no GST handling: enter rates exactly as they should be billed).
-- **The dashboard YAML has not been rendered** in a live Home Assistant.
+- **The dashboard YAML has not been rendered** in a live Home Assistant, and the automatic install has only been tested against fakes of the Lovelace objects.
 
 ## Development
 

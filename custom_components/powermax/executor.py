@@ -216,9 +216,13 @@ class Executor:
         decision.messages.append(f"{entity} -> {target:g} kW")
 
     def _max_kw_for(self, entity: str) -> float:
+        # the rates the latest plan resolved (from the Sigenergy rated-power sensors,
+        # or the typed-in fallback numbers)
         if entity == self._cfg.get(CONF_ESS_CHARGE_LIMIT):
-            return float(self._cfg["battery_max_charge_kw"])
-        return float(self._cfg["battery_max_discharge_kw"])
+            return float(self.coordinator.max_charge_kw or self._cfg.get("battery_max_charge_kw") or 0.0)
+        return float(
+            self.coordinator.max_discharge_kw or self._cfg.get("battery_max_discharge_kw") or 0.0
+        )
 
     async def _restore_limits(self, messages: list[str]) -> None:
         """Put any power limit we lowered back to what it was (or the battery maximum)."""

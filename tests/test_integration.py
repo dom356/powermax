@@ -5,6 +5,7 @@ from datetime import timedelta
 import pytest
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 
@@ -19,6 +20,15 @@ OPTIONS = [
 ]
 
 
+def _solcast_sensor(hass: HomeAssistant, name: str, attrs: dict, state: str = "10") -> None:
+    """A sensor owned by the Solcast integration (registered, so it can be discovered)."""
+    registry = er.async_get(hass)
+    entry = registry.async_get_or_create(
+        "sensor", "solcast_solar", f"solcast_{name}", suggested_object_id=f"solcast_pv_forecast_{name}"
+    )
+    hass.states.async_set(entry.entity_id, state, attrs)
+
+
 def _forecast(hass: HomeAssistant, kw: float = 3.0) -> None:
     """Flat midday solar for today and tomorrow in Solcast's attribute format."""
     midnight = dt_util.now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -30,8 +40,7 @@ def _forecast(hass: HomeAssistant, kw: float = 3.0) -> None:
             entries.append({"period_start": start.isoformat(),
                             "pv_estimate": kw if midday else 0.0,
                             "pv_estimate10": 0.0, "pv_estimate90": kw})
-        hass.states.async_set(f"sensor.solcast_pv_forecast_forecast_{name}", "10",
-                              {"detailedForecast": entries, "unit_of_measurement": "kWh"})
+        _solcast_sensor(hass, name, {"detailedForecast": entries, "unit_of_measurement": "kWh"})
 
 
 def _entities(hass: HomeAssistant, soc: str = "40", ems: str = "Maximum Self Consumption") -> None:
@@ -45,7 +54,7 @@ def _entities(hass: HomeAssistant, soc: str = "40", ems: str = "Maximum Self Con
     hass.states.async_set("select.sigen_plant_remote_ems_control_mode", ems, {"options": OPTIONS})
     hass.states.async_set("number.sigen_plant_ess_backup_state_of_charge", "10", {})
     for name in ("charging", "discharging"):
-        hass.states.async_set(f"number.sigen_plant_ess_maximum_{name}_power_limit", "25.0",
+        hass.states.async_set(f"number.sigen_plant_ess_max_{name}_limit", "25.0",
                               {"min": 0, "max": 25, "unit_of_measurement": "kW"})
     hass.states.async_set("number.sigen_ac_charger_charger_output_current", "6",
                           {"min": 6, "max": 32})
@@ -121,7 +130,7 @@ async def test_live_charge_sets_rate_limit_then_mode(hass, calls):
     assert [x.data["option"] for x in calls["select"]] == ["Command Charging (PV First)"]
     assert calls["select"][0].data["entity_id"] == "select.sigen_plant_remote_ems_control_mode"
     limit = calls["number"][0].data
-    assert limit["entity_id"] == "number.sigen_plant_ess_maximum_charging_power_limit"
+    assert limit["entity_id"] == "number.sigen_plant_ess_max_charging_limit"
     assert limit["value"] == pytest.approx(3.4)
     assert d.battery_rate_kw == pytest.approx(3.4)
 
@@ -135,7 +144,7 @@ async def test_live_discharge_sets_discharge_limit_to_planned_rate(hass, calls):
     slot.discharge_kw, slot.battery_kw = 2.5, -2.5
     await c.executor.async_apply(slot, dt_util.utcnow())
     assert [x.data["option"] for x in calls["select"]] == ["Command Discharging (ESS First)"]
-    assert calls["number"][0].data["entity_id"].endswith("discharging_power_limit")
+    assert calls["number"][0].data["entity_id"].endswith("discharging_limit")
     assert calls["number"][0].data["value"] == pytest.approx(2.5)
 
 
@@ -163,7 +172,7 @@ async def test_limits_are_lifted_when_returning_to_self_consumption(hass, calls)
     await c.executor.async_apply(slot, now)
     hass.states.async_set("select.sigen_plant_remote_ems_control_mode",
                           "Command Discharging (ESS First)", {"options": OPTIONS})
-    hass.states.async_set("number.sigen_plant_ess_maximum_discharging_power_limit", "2.0",
+    hass.states.async_set("number.sigen_plant_ess_max_discharging_limit", "2.0",
                           {"min": 0, "max": 25})
     calls["number"].clear()
     slot.action = BatteryAction.SELF_CONSUMPTION
@@ -176,7 +185,7 @@ async def test_unavailable_limit_entity_is_reported_not_fatal(hass, calls):
     entry = await _setup(hass, calls)
     c = entry.runtime_data
     c.settings.plan_only = False
-    hass.states.async_set("number.sigen_plant_ess_maximum_charging_power_limit", "unavailable", {})
+    hass.states.async_set("number.sigen_plant_ess_max_charging_limit", "unavailable", {})
     slot = c.data.plan.slots[0]
     slot.action, slot.charge_kw, slot.battery_kw = BatteryAction.CHARGE_GRID, 3.0, 3.0
     d = await c.executor.async_apply(slot, dt_util.utcnow())
@@ -327,8 +336,9 @@ async def test_turning_plan_only_on_never_touches_hardware_if_nothing_written(ha
 
 async def test_missing_forecast_reports_error_and_keeps_going(hass, calls):
     entry = await _setup(hass, calls)
-    for name in ("today", "tomorrow"):
-        hass.states.async_set(f"sensor.solcast_pv_forecast_forecast_{name}", "unavailable", {})
+    for entry_ in list(er.async_get(hass).entities.values()):
+        if entry_.platform == "solcast_solar":
+            hass.states.async_set(entry_.entity_id, "unavailable", {})
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get("sensor.powermax_plan").state in ("stale", "error")
@@ -359,7 +369,7 @@ async def test_config_flow_end_to_end(hass):
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {
         k: DEFAULTS[k] for k in (
             "soc_entity", "battery_power_entity", "grid_power_entity", "load_entity", "pv_entity",
-            "ev_power_entity", "load_includes_ev", "solcast_entities", "solcast_field", "default_load_kw")})
+            "ev_power_entity", "load_includes_ev", "solcast_field", "default_load_kw")})
     assert result["step_id"] == "controls"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {
         k: DEFAULTS[k] for k in (
@@ -367,6 +377,9 @@ async def test_config_flow_end_to_end(hass):
             "mode_self_consumption", "ev_start_entity", "ev_stop_entity", "ev_current_entity")})
     assert result["step_id"] == "battery"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {
+        "battery_capacity_entity": "sensor.sigen_plant_rated_energy_capacity",
+        "battery_max_charge_entity": "sensor.sigen_plant_ess_rated_charging_power",
+        "battery_max_discharge_entity": "sensor.sigen_plant_ess_rated_discharging_power",
         "battery_capacity_kwh": 13.5, "battery_max_charge_kw": 5.0, "battery_max_discharge_kw": 5.0,
         "battery_round_trip_efficiency_pct": 90, "battery_min_soc_pct": 10, "battery_cycle_cost_per_kwh": 0})
     assert result["step_id"] == "ev"
@@ -381,3 +394,68 @@ async def test_config_flow_end_to_end(hass):
     assert done["data"]["ev_phases"] == 1 and done["data"]["battery_capacity_kwh"] == 13.5
     await hass.async_block_till_done()
     assert hass.states.get("sensor.powermax_plan") is not None
+
+
+async def test_all_solcast_sensors_are_found_and_merged(hass, calls):
+    """Day 3 etc. come from sensors the user never picked; hourly is a fallback."""
+    entry = await _setup(hass, calls)
+    c = entry.runtime_data
+    start = dt_util.now().replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=2)
+    hourly = [{"period_start": (start + timedelta(hours=h)).isoformat(), "pv_estimate": 4.0,
+               "pv_estimate10": 1.0, "pv_estimate90": 6.0} for h in range(24)]
+    _solcast_sensor(hass, "forecast_day_3", {"detailedHourly": hourly})
+    hass.states.async_set("sensor.unrelated", "1", {"detailedForecast": [{"period_start": "x"}]})
+    found = c.solcast_sensors()
+    assert "sensor.solcast_pv_forecast_forecast_day_3" in found
+    assert "sensor.unrelated" not in found
+    forecast = c.solcast_forecast()
+    assert forecast[start.astimezone(dt_util.UTC)] == 4.0
+    assert forecast[(start + timedelta(minutes=30)).astimezone(dt_util.UTC)] == 4.0  # hour split in two
+
+
+async def test_battery_details_come_from_sigenergy_sensors(hass, calls):
+    entry = await _setup(hass, calls)
+    c = entry.runtime_data
+    hass.states.async_set("sensor.sigen_plant_rated_energy_capacity", "13500", {"unit_of_measurement": "Wh"})
+    hass.states.async_set("sensor.sigen_plant_ess_rated_charging_power", "6.0", {"unit_of_measurement": "kW"})
+    hass.states.async_set("sensor.sigen_plant_ess_rated_discharging_power", "5500", {"unit_of_measurement": "W"})
+    inputs, _, _ = c.build_inputs(dt_util.utcnow())
+    assert inputs.battery.capacity_kwh == pytest.approx(13.5)
+    assert inputs.battery.max_charge_kw == pytest.approx(6.0)
+    assert inputs.battery.max_discharge_kw == pytest.approx(5.5)
+    # an unavailable sensor falls back to the typed-in value
+    hass.states.async_set("sensor.sigen_plant_rated_energy_capacity", "unavailable", {})
+    inputs, _, _ = c.build_inputs(dt_util.utcnow())
+    assert inputs.battery.capacity_kwh == pytest.approx(10.0)
+
+
+async def test_car_soc_drives_energy_request_and_is_cached(hass, calls):
+    entry = await _setup(hass, calls)
+    c = entry.runtime_data
+    now = dt_util.utcnow()
+    # not configured: the manual kWh request is used
+    c.settings.ev_energy_needed_kwh = 7.0
+    c.update_ev_soc(now)
+    assert c.settings.ev_remaining_kwh == 7.0
+
+    c.config["ev_soc_entity"] = "sensor.car_battery_level"
+    c.config["ev_battery_kwh"] = 60.0
+    c.settings.ev_target_soc_pct = 80.0
+    hass.states.async_set("sensor.car_battery_level", "50", {})
+    c.update_ev_soc(now)
+    assert c.settings.ev_remaining_kwh == pytest.approx(18.0)  # 30 % of 60 kWh
+
+    for bad in ("unavailable", "unknown", "abc", "150"):
+        hass.states.async_set("sensor.car_battery_level", bad, {})
+        c.update_ev_soc(now + timedelta(minutes=5))
+        assert c.settings.ev_soc_cached_pct == 50.0  # last valid reading kept
+        assert c.settings.ev_remaining_kwh == pytest.approx(18.0)
+
+    hass.states.async_set("sensor.car_battery_level", "85", {})
+    c.update_ev_soc(now)
+    assert c.settings.ev_remaining_kwh == 0.0
+
+    # car size unknown: cannot convert, so the manual request applies again
+    c.config["ev_battery_kwh"] = None
+    c.update_ev_soc(now)
+    assert c.settings.ev_remaining_kwh == 7.0

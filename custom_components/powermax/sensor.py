@@ -118,6 +118,19 @@ SENSORS: tuple[PowerMaxSensorDescription, ...] = (
         attrs_fn=lambda c, d: dict(d.ev_live),
     ),
     PowerMaxSensorDescription(
+        key="ev_soc",
+        native_unit_of_measurement="%",
+        device_class=SensorDeviceClass.BATTERY,
+        suggested_display_precision=0,
+        value_fn=lambda c, d: c.settings.ev_soc_cached_pct,
+        attrs_fn=lambda c, d: {
+            "last_valid_reading": c.settings.ev_soc_cached_at,
+            "target_pct": c.settings.ev_target_soc_pct,
+            "remaining_kwh": round(c.settings.ev_remaining_kwh, 2),
+            "driven_by_soc": c.settings.ev_soc_remaining_kwh is not None,
+        },
+    ),
+    PowerMaxSensorDescription(
         key="history_days",
         native_unit_of_measurement="d",
         suggested_display_precision=1,

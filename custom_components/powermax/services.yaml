@@ -15,4 +15,7 @@ set_tariff:
       selector:
         text:
           multiline: true
+install_dashboard:
+  description: Create or refresh the PowerMax dashboard (restores it if you deleted it).
+
 replan:

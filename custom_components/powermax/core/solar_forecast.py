@@ -9,7 +9,7 @@ The daily forecast sensors expose a ``detailedForecast`` attribute: a list of
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 VALID_FIELDS = ("pv_estimate", "pv_estimate10", "pv_estimate90")
@@ -42,6 +42,15 @@ def merge_forecasts(*series: dict[datetime, float]) -> dict[datetime, float]:
     for item in series:
         merged.update(item)
     return merged
+
+
+def expand_hourly(hourly: dict[datetime, float]) -> dict[datetime, float]:
+    """Turn hourly average-kW entries into half-hourly ones (each hour covers two)."""
+    out: dict[datetime, float] = {}
+    for start, kw in hourly.items():
+        out[start] = kw
+        out[start + timedelta(minutes=30)] = kw
+    return out
 
 
 def pv_for_slots(

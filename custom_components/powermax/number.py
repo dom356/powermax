@@ -15,7 +15,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: PowerMaxConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     c = entry.runtime_data
-    async_add_entities([EvEnergyNeeded(c), EvMaxPrice(c)])
+    async_add_entities([EvEnergyNeeded(c), EvTargetSoc(c), EvMaxPrice(c)])
 
 
 class EvEnergyNeeded(PowerMaxEntity, NumberEntity):
@@ -40,6 +40,26 @@ class EvEnergyNeeded(PowerMaxEntity, NumberEntity):
     @property
     def extra_state_attributes(self):
         return {"remaining_kwh": round(self.coordinator.settings.ev_remaining_kwh, 2)}
+
+
+class EvTargetSoc(PowerMaxEntity, NumberEntity):
+    """Charge the car to this % when a car SOC sensor and battery size are configured."""
+
+    _attr_native_min_value = 0
+    _attr_native_max_value = 100
+    _attr_native_step = 1
+    _attr_mode = NumberMode.BOX
+    _attr_native_unit_of_measurement = "%"
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator, "ev_target_soc")
+
+    @property
+    def native_value(self) -> float:
+        return self.coordinator.settings.ev_target_soc_pct
+
+    async def async_set_native_value(self, value: float) -> None:
+        self.coordinator.update_settings(ev_target_soc_pct=value)
 
 
 class EvMaxPrice(PowerMaxEntity, NumberEntity):

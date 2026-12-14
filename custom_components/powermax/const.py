@@ -12,10 +12,16 @@ CONF_GRID_POWER_ENTITY = "grid_power_entity"
 CONF_LOAD_ENTITY = "load_entity"
 CONF_PV_ENTITY = "pv_entity"
 CONF_EV_POWER_ENTITY = "ev_power_entity"
-CONF_SOLCAST_ENTITIES = "solcast_entities"
 CONF_SOLCAST_FIELD = "solcast_field"
 CONF_LOAD_INCLUDES_EV = "load_includes_ev"
 CONF_DEFAULT_LOAD_KW = "default_load_kw"
+CONF_EV_SOC_ENTITY = "ev_soc_entity"
+CONF_EV_BATTERY_KWH = "ev_battery_kwh"
+CONF_CAPACITY_ENTITY = "battery_capacity_entity"
+CONF_MAX_CHARGE_ENTITY = "battery_max_charge_entity"
+CONF_MAX_DISCHARGE_ENTITY = "battery_max_discharge_entity"
+
+SOLCAST_DOMAIN = "solcast_solar"
 
 # --- config keys: control entities
 CONF_EMS_SELECT = "ems_select_entity"
@@ -50,17 +56,16 @@ DEFAULTS = {
     CONF_LOAD_ENTITY: "sensor.sigen_plant_total_load_power",
     CONF_PV_ENTITY: "sensor.sigen_plant_pv_power",
     CONF_EV_POWER_ENTITY: "sensor.sigen_ac_charger_charging_power",
-    CONF_SOLCAST_ENTITIES: [
-        "sensor.solcast_pv_forecast_forecast_today",
-        "sensor.solcast_pv_forecast_forecast_tomorrow",
-    ],
+    CONF_CAPACITY_ENTITY: "sensor.sigen_plant_rated_energy_capacity",
+    CONF_MAX_CHARGE_ENTITY: "sensor.sigen_plant_ess_rated_charging_power",
+    CONF_MAX_DISCHARGE_ENTITY: "sensor.sigen_plant_ess_rated_discharging_power",
     CONF_SOLCAST_FIELD: "pv_estimate",
     CONF_LOAD_INCLUDES_EV: True,
     CONF_DEFAULT_LOAD_KW: 0.5,
     CONF_EMS_SELECT: "select.sigen_plant_remote_ems_control_mode",
     CONF_BACKUP_SOC_ENTITY: "number.sigen_plant_ess_backup_state_of_charge",
-    CONF_ESS_CHARGE_LIMIT: "number.sigen_plant_ess_maximum_charging_power_limit",
-    CONF_ESS_DISCHARGE_LIMIT: "number.sigen_plant_ess_maximum_discharging_power_limit",
+    CONF_ESS_CHARGE_LIMIT: "number.sigen_plant_ess_max_charging_limit",
+    CONF_ESS_DISCHARGE_LIMIT: "number.sigen_plant_ess_max_discharging_limit",
     CONF_EV_START: "button.sigen_ac_charger_start_charging",
     CONF_EV_STOP: "button.sigen_ac_charger_stop_charging",
     CONF_EV_CURRENT: "number.sigen_ac_charger_charger_output_current",
@@ -94,3 +99,4 @@ PLAN_STALE_AFTER_S = 3600  # revert battery to self-consumption if no fresh plan
 
 SERVICE_SET_TARIFF = "set_tariff"
 SERVICE_REPLAN = "replan"
+SERVICE_INSTALL_DASHBOARD = "install_dashboard"

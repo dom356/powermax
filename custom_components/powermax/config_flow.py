@@ -50,7 +50,11 @@ from .const import (
     CONF_PV_ENTITY,
     CONF_REMOTE_EMS_SWITCH,
     CONF_SOC_ENTITY,
-    CONF_SOLCAST_ENTITIES,
+    CONF_CAPACITY_ENTITY,
+    CONF_EV_BATTERY_KWH,
+    CONF_EV_SOC_ENTITY,
+    CONF_MAX_CHARGE_ENTITY,
+    CONF_MAX_DISCHARGE_ENTITY,
     CONF_SOLCAST_FIELD,
     DEFAULTS,
     DOMAIN,
@@ -96,7 +100,7 @@ def _schema(step: str, d: dict[str, Any]) -> vol.Schema:
                 _field(CONF_PV_ENTITY, d): _ent("sensor"),
                 _field(CONF_EV_POWER_ENTITY, d): _ent("sensor"),
                 _field(CONF_LOAD_INCLUDES_EV, d): bool,
-                _field(CONF_SOLCAST_ENTITIES, d): _ent("sensor", multiple=True),
+                _field(CONF_EV_SOC_ENTITY, d, optional=True): _ent("sensor"),
                 _field(CONF_SOLCAST_FIELD, d): SelectSelector(
                     SelectSelectorConfig(options=["pv_estimate", "pv_estimate10", "pv_estimate90"])
                 ),
@@ -123,9 +127,12 @@ def _schema(step: str, d: dict[str, Any]) -> vol.Schema:
     if step == "battery":
         return vol.Schema(
             {
-                _field(CONF_CAPACITY_KWH, d): _num(0.5, 200, 0.1, "kWh"),
-                _field(CONF_MAX_CHARGE_KW, d): _num(0.1, 100, 0.1, "kW"),
-                _field(CONF_MAX_DISCHARGE_KW, d): _num(0.1, 100, 0.1, "kW"),
+                _field(CONF_CAPACITY_ENTITY, d, optional=True): _ent("sensor"),
+                _field(CONF_MAX_CHARGE_ENTITY, d, optional=True): _ent("sensor"),
+                _field(CONF_MAX_DISCHARGE_ENTITY, d, optional=True): _ent("sensor"),
+                _field(CONF_CAPACITY_KWH, d, optional=True): _num(0.5, 200, 0.1, "kWh"),
+                _field(CONF_MAX_CHARGE_KW, d, optional=True): _num(0.1, 100, 0.1, "kW"),
+                _field(CONF_MAX_DISCHARGE_KW, d, optional=True): _num(0.1, 100, 0.1, "kW"),
                 _field(CONF_EFFICIENCY_PCT, d): _num(50, 100, 0.5, "%"),
                 _field(CONF_MIN_SOC_PCT, d): _num(0, 90, 1, "%"),
                 _field(CONF_CYCLE_COST, d): _num(0, 1, 0.001, "$/kWh"),
@@ -139,6 +146,7 @@ def _schema(step: str, d: dict[str, Any]) -> vol.Schema:
                     SelectSelectorConfig(options=["1", "3"])
                 ),
                 _field(CONF_EV_MIN_AMPS, d): _num(1, 32, 1, "A"),
+                _field(CONF_EV_BATTERY_KWH, d, optional=True): _num(5, 250, 0.5, "kWh"),
             }
         )
     raise ValueError(step)
