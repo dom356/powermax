@@ -1,0 +1,18 @@
+set_tariff:
+  fields:
+    tariff_yaml:
+      required: true
+      example: |
+        effective_from: 2026-07-01
+        supply_c_per_day: 105.0
+        periods:
+          - name: Off-peak
+            days: all
+            start: "00:00"
+            end: "06:00"
+            import_c_per_kwh: 20
+            export_c_per_kwh: 5
+      selector:
+        text:
+          multiline: true
+replan:

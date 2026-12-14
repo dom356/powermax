@@ -1,0 +1,170 @@
+# PowerMax dashboard: past 12 hours (actual) and next 24 hours (plan).
+#
+# Install: Settings > Dashboards > Add dashboard > (new, empty) > open it >
+# pencil > three-dot menu > Raw configuration editor > paste this file.
+#
+# The charts need the "apexcharts-card" custom card (HACS > Frontend).
+# Everything else uses core cards, so the table and controls work without it.
+#
+# NOTE: this file has not been rendered in a live Home Assistant instance.
+# The data it reads (sensor.powermax_plan -> attributes.slots) is covered by
+# the integration tests; the card layout and chart options are untested.
+title: PowerMax
+views:
+  - title: Plan
+    path: plan
+    cards:
+      - type: entities
+        title: Control
+        entities:
+          - entity: switch.powermax_plan_only
+            name: Plan only (ON = no commands are sent to the battery or charger)
+          - sensor.powermax_plan
+          - sensor.powermax_battery_action
+          - sensor.powermax_history_collected
+      - type: entities
+        title: Next 24 hours
+        entities:
+          - sensor.powermax_planned_grid_import_24h
+          - sensor.powermax_planned_grid_export_24h
+          - sensor.powermax_planned_cost_24h
+          - sensor.powermax_planned_saving_24h
+          - sensor.powermax_planned_ev_energy_24h
+          - sensor.powermax_import_price
+          - sensor.powermax_export_price
+      - type: entities
+        title: EV charging
+        entities:
+          - select.powermax_ev_mode
+          - sensor.powermax_ev_target_power
+          - number.powermax_ev_energy_needed
+          - time.powermax_ev_ready_by
+          - number.powermax_ev_maximum_price
+
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          title: "Power (kW) - past 12 h actual, next 24 h plan"
+          show_states: false
+        graph_span: 36h
+        span:
+          start: hour
+          offset: "-12h"
+        now:
+          show: true
+          label: Now
+        yaxis:
+          - id: kw
+            decimals: 1
+        series:
+          - entity: sensor.powermax_plan
+            name: Solar
+            type: area
+            color: "#f5b301"
+            yaxis_id: kw
+            data_generator: |
+              return (entity.attributes.slots || []).map(s => [new Date(s.t).getTime(), s.pv]);
+          - entity: sensor.powermax_plan
+            name: House load
+            type: line
+            color: "#3b82f6"
+            yaxis_id: kw
+            data_generator: |
+              return (entity.attributes.slots || []).map(s => [new Date(s.t).getTime(), s.load]);
+          - entity: sensor.powermax_plan
+            name: Grid (+import / -export)
+            type: line
+            color: "#ef4444"
+            yaxis_id: kw
+            data_generator: |
+              return (entity.attributes.slots || []).map(s => [new Date(s.t).getTime(), s.imp - s.exp]);
+          - entity: sensor.powermax_plan
+            name: Battery (+charge / -discharge)
+            type: line
+            color: "#22c55e"
+            yaxis_id: kw
+            data_generator: |
+              return (entity.attributes.slots || []).map(s => [new Date(s.t).getTime(), s.bat]);
+          - entity: sensor.powermax_plan
+            name: EV
+            type: line
+            color: "#a855f7"
+            yaxis_id: kw
+            data_generator: |
+              return (entity.attributes.slots || []).map(s => [new Date(s.t).getTime(), s.ev]);
+
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          title: Battery state of charge (%) and import price (c/kWh)
+          show_states: false
+        graph_span: 36h
+        span:
+          start: hour
+          offset: "-12h"
+        now:
+          show: true
+          label: Now
+        yaxis:
+          - id: soc
+            min: 0
+            max: 100
+            decimals: 0
+          - id: price
+            opposite: true
+            decimals: 0
+        series:
+          - entity: sensor.powermax_plan
+            name: State of charge
+            type: line
+            color: "#22c55e"
+            yaxis_id: soc
+            data_generator: |
+              return (entity.attributes.slots || []).filter(s => s.soc !== null).map(s => [new Date(s.t).getTime(), s.soc]);
+          - entity: sensor.powermax_plan
+            name: Import price
+            type: line
+            curve: stepline
+            color: "#ef4444"
+            yaxis_id: price
+            data_generator: |
+              return (entity.attributes.slots || []).map(s => [new Date(s.t).getTime(), s.pi * 100]);
+          - entity: sensor.powermax_plan
+            name: Export price
+            type: line
+            curve: stepline
+            color: "#3b82f6"
+            yaxis_id: price
+            data_generator: |
+              return (entity.attributes.slots || []).map(s => [new Date(s.t).getTime(), s.pe * 100]);
+
+      - type: markdown
+        title: Plan, next 24 hours (core cards only; every 30 min shown, planned at 5-min resolution)
+        content: >-
+          {% set slots = state_attr('sensor.powermax_plan', 'slots') or [] %}
+          {% set names = {'charge_grid': 'Charge from grid', 'discharge_export': 'Discharge / export', 'hold': 'Hold (self consumption)', 'self_consumption': 'Self-consumption'} %}
+
+          | Time | Battery | Solar | Load | Grid | Batt | EV | SoC | Import |
+
+          |---|---|---|---|---|---|---|---|---|
+
+          {% for s in slots if s.kind == 'plan' and (as_timestamp(s.t) | timestamp_custom('%M') | int) in [0, 30] -%}
+
+          | {{ as_timestamp(s.t) | timestamp_custom('%a %H:%M') }} | {{ names.get(s.act, s.act) }} | {{ s.pv }} | {{ s.load }} | {{ (s.imp - s.exp) | round(2) }} | {{ s.bat }} | {{ s.ev }} | {{ s.soc }}% | {{ (s.pi * 100) | round(1) }}c |
+
+          {% endfor %}
+
+      - type: markdown
+        title: Actual, past 12 hours (every 30 min shown)
+        content: >-
+          {% set slots = state_attr('sensor.powermax_plan', 'slots') or [] %}
+
+          | Time | Solar | Load | Grid | Batt | EV | SoC | Import |
+
+          |---|---|---|---|---|---|---|---|
+
+          {% for s in slots if s.kind == 'actual' and (as_timestamp(s.t) | timestamp_custom('%M') | int) in [0, 30] -%}
+
+          | {{ as_timestamp(s.t) | timestamp_custom('%a %H:%M') }} | {{ s.pv }} | {{ s.load }} | {{ (s.imp - s.exp) | round(2) }} | {{ s.bat }} | {{ s.ev }} | {{ s.soc if s.soc is not none else '-' }}% | {{ (s.pi * 100) | round(1) }}c |
+
+          {% endfor %}

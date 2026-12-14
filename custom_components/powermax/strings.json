@@ -1,0 +1,236 @@
+{
+  "config": {
+    "step": {
+      "telemetry": {
+        "title": "Sensors",
+        "description": "Sensors PowerMax reads. Defaults assume the Sigenergy Local Modbus integration; confirm each against your Home Assistant.",
+        "data": {
+          "soc_entity": "Battery state of charge sensor",
+          "battery_power_entity": "Battery power sensor (+ charge / − discharge)",
+          "grid_power_entity": "Grid power sensor (+ import / − export)",
+          "load_entity": "House load sensor",
+          "pv_entity": "Solar (PV) power sensor",
+          "ev_power_entity": "EV charger power sensor",
+          "load_includes_ev": "House load sensor includes the EV charger",
+          "solcast_entities": "Solcast daily forecast sensors (today, tomorrow, ...)",
+          "solcast_field": "Solcast estimate to plan with",
+          "default_load_kw": "Fallback house load until history exists"
+        }
+      },
+      "controls": {
+        "title": "Controls",
+        "description": "Entities PowerMax writes to when live control is enabled. The two power-limit numbers are disabled by default in the Sigenergy integration; enable them to let PowerMax set exact charge/discharge rates. Nothing is written while the Plan-only switch is on.",
+        "data": {
+          "ems_select_entity": "Remote EMS control mode select",
+          "remote_ems_switch_entity": "Remote EMS enable switch (optional)",
+          "backup_soc_entity": "Backup state of charge number",
+          "ess_charge_limit_entity": "ESS maximum charging power limit number (sets charge rate)",
+          "ess_discharge_limit_entity": "ESS maximum discharging power limit number (sets discharge rate)",
+          "mode_charge": "Option name: charge from grid",
+          "mode_discharge": "Option name: discharge / export",
+          "mode_self_consumption": "Option name: self consumption",
+          "ev_start_entity": "EV start charging button",
+          "ev_stop_entity": "EV stop charging button",
+          "ev_current_entity": "EV charger output current number"
+        }
+      },
+      "battery": {
+        "title": "Battery",
+        "data": {
+          "battery_capacity_kwh": "Usable battery capacity",
+          "battery_max_charge_kw": "Maximum charge rate",
+          "battery_max_discharge_kw": "Maximum discharge rate",
+          "battery_round_trip_efficiency_pct": "Round-trip efficiency",
+          "battery_min_soc_pct": "Minimum state of charge to plan to",
+          "battery_cycle_cost_per_kwh": "Battery wear cost per kWh"
+        }
+      },
+      "ev": {
+        "title": "EV charger",
+        "description": "Used to convert planned power to amps.",
+        "data": {
+          "ev_voltage": "Charger voltage",
+          "ev_phases": "Charger phases",
+          "ev_min_amps": "Minimum charge current"
+        }
+      },
+      "tariff": {
+        "title": "Tariff",
+        "description": "Paste or edit the tariff as YAML. Rates are in CENTS per kWh and the supply charge is in CENTS per day. Every 5-minute slot of every day must be covered by exactly one period. Change `effective_from` to add a new version while keeping the old one for history.\n\n{error}",
+        "data": {
+          "tariff_yaml": "Tariff (YAML)"
+        }
+      }
+    },
+    "error": {
+      "invalid_tariff": "Invalid tariff"
+    },
+    "abort": {
+      "single_instance_allowed": "PowerMax is already configured"
+    }
+  },
+  "options": {
+    "step": {
+      "telemetry": {
+        "title": "Sensors",
+        "description": "Sensors PowerMax reads. Defaults assume the Sigenergy Local Modbus integration; confirm each against your Home Assistant.",
+        "data": {
+          "soc_entity": "Battery state of charge sensor",
+          "battery_power_entity": "Battery power sensor (+ charge / − discharge)",
+          "grid_power_entity": "Grid power sensor (+ import / − export)",
+          "load_entity": "House load sensor",
+          "pv_entity": "Solar (PV) power sensor",
+          "ev_power_entity": "EV charger power sensor",
+          "load_includes_ev": "House load sensor includes the EV charger",
+          "solcast_entities": "Solcast daily forecast sensors (today, tomorrow, ...)",
+          "solcast_field": "Solcast estimate to plan with",
+          "default_load_kw": "Fallback house load until history exists"
+        }
+      },
+      "controls": {
+        "title": "Controls",
+        "description": "Entities PowerMax writes to when live control is enabled. The two power-limit numbers are disabled by default in the Sigenergy integration; enable them to let PowerMax set exact charge/discharge rates. Nothing is written while the Plan-only switch is on.",
+        "data": {
+          "ems_select_entity": "Remote EMS control mode select",
+          "remote_ems_switch_entity": "Remote EMS enable switch (optional)",
+          "backup_soc_entity": "Backup state of charge number",
+          "ess_charge_limit_entity": "ESS maximum charging power limit number (sets charge rate)",
+          "ess_discharge_limit_entity": "ESS maximum discharging power limit number (sets discharge rate)",
+          "mode_charge": "Option name: charge from grid",
+          "mode_discharge": "Option name: discharge / export",
+          "mode_self_consumption": "Option name: self consumption",
+          "ev_start_entity": "EV start charging button",
+          "ev_stop_entity": "EV stop charging button",
+          "ev_current_entity": "EV charger output current number"
+        }
+      },
+      "battery": {
+        "title": "Battery",
+        "data": {
+          "battery_capacity_kwh": "Usable battery capacity",
+          "battery_max_charge_kw": "Maximum charge rate",
+          "battery_max_discharge_kw": "Maximum discharge rate",
+          "battery_round_trip_efficiency_pct": "Round-trip efficiency",
+          "battery_min_soc_pct": "Minimum state of charge to plan to",
+          "battery_cycle_cost_per_kwh": "Battery wear cost per kWh"
+        }
+      },
+      "ev": {
+        "title": "EV charger",
+        "description": "Used to convert planned power to amps.",
+        "data": {
+          "ev_voltage": "Charger voltage",
+          "ev_phases": "Charger phases",
+          "ev_min_amps": "Minimum charge current"
+        }
+      },
+      "tariff": {
+        "title": "Tariff",
+        "description": "Paste or edit the tariff as YAML. Rates are in CENTS per kWh and the supply charge is in CENTS per day. Every 5-minute slot of every day must be covered by exactly one period. Change `effective_from` to add a new version while keeping the old one for history.\n\n{error}",
+        "data": {
+          "tariff_yaml": "Tariff (YAML)"
+        }
+      },
+      "init": {
+        "title": "PowerMax settings",
+        "menu_options": {
+          "telemetry": "Sensors",
+          "controls": "Controls",
+          "battery": "Battery",
+          "ev": "EV charger",
+          "tariff": "Tariff"
+        }
+      }
+    },
+    "error": {
+      "invalid_tariff": "Invalid tariff"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery_action": {
+        "name": "Battery action",
+        "state": {
+          "charge_grid": "Charge from grid",
+          "discharge_export": "Discharge / export",
+          "hold": "Hold (self consumption)",
+          "self_consumption": "Self consumption"
+        }
+      },
+      "planned_import_24h": {
+        "name": "Planned grid import 24h"
+      },
+      "planned_export_24h": {
+        "name": "Planned grid export 24h"
+      },
+      "planned_ev_energy_24h": {
+        "name": "Planned EV energy 24h"
+      },
+      "planned_cost_24h": {
+        "name": "Planned cost 24h"
+      },
+      "planned_savings_24h": {
+        "name": "Planned saving 24h"
+      },
+      "import_price": {
+        "name": "Import price"
+      },
+      "export_price": {
+        "name": "Export price"
+      },
+      "history_days": {
+        "name": "History collected"
+      },
+      "plan": {
+        "name": "Plan"
+      },
+      "ev_target_power": {
+        "name": "EV target power"
+      }
+    },
+    "switch": {
+      "plan_only": {
+        "name": "Plan only"
+      }
+    },
+    "select": {
+      "ev_mode": {
+        "name": "EV mode",
+        "state": {
+          "off": "Off",
+          "solar_or_cheap": "Solar or cheap grid",
+          "ready_by": "Ready by time"
+        }
+      }
+    },
+    "number": {
+      "ev_energy_needed": {
+        "name": "EV energy needed"
+      },
+      "ev_max_price": {
+        "name": "EV maximum price"
+      }
+    },
+    "time": {
+      "ev_ready_by": {
+        "name": "EV ready by"
+      }
+    }
+  },
+  "services": {
+    "set_tariff": {
+      "name": "Set tariff",
+      "description": "Add or replace a tariff version (YAML, same format as the setup screen).",
+      "fields": {
+        "tariff_yaml": {
+          "name": "Tariff (YAML)",
+          "description": "Tariff document."
+        }
+      }
+    },
+    "replan": {
+      "name": "Replan now",
+      "description": "Recalculate the plan immediately."
+    }
+  }
+}

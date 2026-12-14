@@ -1,0 +1,14 @@
+{
+  "domain": "powermax",
+  "name": "PowerMax",
+  "codeowners": ["@dom356"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/dom356/powermax",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/dom356/powermax/issues",
+  "requirements": ["highspy>=1.7.0"],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
