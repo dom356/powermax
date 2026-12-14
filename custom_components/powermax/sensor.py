@@ -40,6 +40,10 @@ def _money(value: float | None) -> float | None:
     return None if value is None else round(value, 2)
 
 
+def _part(d: PlanState, name: str) -> dict[str, Any]:
+    return (d.summary or {}).get(name) or {}
+
+
 def _decision_attrs(c: PowerMaxCoordinator, d: PlanState) -> dict[str, Any]:
     out: dict[str, Any] = {"error": d.error, "load_basis": d.load_basis}
     if d.decision:
@@ -129,6 +133,37 @@ SENSORS: tuple[PowerMaxSensorDescription, ...] = (
             "remaining_kwh": round(c.settings.ev_remaining_kwh, 2),
             "driven_by_soc": c.settings.ev_soc_remaining_kwh is not None,
         },
+    ),
+    PowerMaxSensorDescription(
+        key="right_now",
+        native_unit_of_measurement="%",
+        device_class=SensorDeviceClass.BATTERY,
+        suggested_display_precision=0,
+        value_fn=lambda c, d: _part(d, "right_now").get("soc_pct"),
+        attrs_fn=lambda c, d: _part(d, "right_now"),
+    ),
+    PowerMaxSensorDescription(
+        key="today_so_far",
+        native_unit_of_measurement="$",
+        device_class=SensorDeviceClass.MONETARY,
+        value_fn=lambda c, d: _part(d, "today").get("grid_cost"),
+        attrs_fn=lambda c, d: _part(d, "today"),
+    ),
+    PowerMaxSensorDescription(
+        key="tariff_today",
+        value_fn=lambda c, d: (_part(d, "tariff").get("current") or {}).get("name"),
+        attrs_fn=lambda c, d: _part(d, "tariff"),
+    ),
+    PowerMaxSensorDescription(
+        key="plan_summary",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda c, d: d.plan.generated_at if d.plan else None,
+        attrs_fn=lambda c, d: _part(d, "plan"),
+    ),
+    PowerMaxSensorDescription(
+        key="weather_today",
+        value_fn=lambda c, d: _part(d, "weather").get("condition"),
+        attrs_fn=lambda c, d: _part(d, "weather"),
     ),
     PowerMaxSensorDescription(
         key="history_days",

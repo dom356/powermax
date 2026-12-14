@@ -470,3 +470,48 @@ async def test_car_soc_drives_energy_request_and_is_cached(hass, calls):
     c.config["ev_battery_kwh"] = None
     c.update_ev_soc(now)
     assert c.settings.ev_remaining_kwh == 7.0
+
+
+def _markdown_cards(card):
+    if isinstance(card, dict):
+        if card.get("type") == "markdown":
+            yield card
+        for child in card.get("cards", []):
+            yield from _markdown_cards(child)
+
+
+async def test_dashboard_sections_populate_and_render(hass, calls):
+    """The Right now / Plan / Tariff / Today sensors fill in and every markdown card renders."""
+    import yaml
+    from pathlib import Path
+
+    from homeassistant.helpers.template import Template
+
+    from custom_components.powermax import dashboard as dash
+
+    entry = await _setup(hass, calls)
+    c = entry.runtime_data
+    await c.async_refresh()
+    await hass.async_block_till_done()
+
+    right = hass.states.get("sensor.powermax_right_now")
+    assert right is not None and float(right.state) == pytest.approx(40.0)
+    for key in ("headline", "mode", "stored_kwh", "capacity_kwh", "min_soc_pct", "backup_text"):
+        assert key in right.attributes
+    assert right.attributes["capacity_kwh"] == pytest.approx(10.0)
+    tariff = hass.states.get("sensor.powermax_tariff_today")
+    assert tariff.state in {p["name"] for p in tariff.attributes["periods"]}
+    assert hass.states.get("sensor.powermax_plan_summary").state not in ("unknown", "unavailable")
+    assert hass.states.get("sensor.powermax_today_so_far") is not None
+    assert hass.states.get("sensor.powermax_weather_today") is not None
+
+    config = yaml.safe_load(Path(dash.__file__).with_name("dashboard.yaml").read_text())
+    cards = [m for v in config["views"] for card in v["cards"] for m in _markdown_cards(card)]
+    assert len(cards) >= 5
+    for card in cards:
+        text = Template(card["content"], hass).async_render(parse_result=False)
+        assert "Error" not in text and "UndefinedError" not in text, (card.get("title"), text)
+    rendered = "\n".join(Template(m["content"], hass).async_render(parse_result=False) for m in cards)
+    assert "Export floor" in rendered or "export floor" in rendered
+    assert "Shoulder" in rendered  # tariff table
+    assert "Conditions unknown" in rendered  # no weather entity in the test instance

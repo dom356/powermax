@@ -15,8 +15,116 @@ views:
   - title: Plan
     path: plan
     cards:
+      - type: vertical-stack
+        cards:
+          - type: markdown
+            title: Right now
+            content: |-
+              {% set e = 'sensor.powermax_right_now' %}
+              {% set a = states[e].attributes if states[e] is not none else {} %}
+              ### {{ a.headline or 'Waiting for the first plan' }}
+              {{ a.subtext or '' }}
+
+              **{{ a.mode or '-' }}** - {{ 'the optimiser plans but does not send commands to the battery or charger' if a.mode == 'Monitoring' else 'the optimiser is controlling the battery and charger' }}
+          - type: gauge
+            entity: sensor.powermax_right_now
+            name: Battery
+            min: 0
+            max: 100
+            needle: true
+            severity:
+              red: 0
+              yellow: 20
+              green: 50
+          - type: markdown
+            content: |-
+              {% set e = 'sensor.powermax_right_now' %}
+              {% set a = states[e].attributes if states[e] is not none else {} %}
+              {% macro kw(v) %}{{ '%.1f' | format(v | float) ~ ' kW' if v is not none else '-' }}{% endmacro %}
+              {% set bat = a.battery_kw %}{% set grid = a.grid_kw %}
+              | Solar | Home | Battery | Grid |
+              |---|---|---|---|
+              | {{ kw(a.solar_kw) }} | {{ kw(a.home_kw) }} | {{ kw((bat | abs) if bat is not none else none) }} {{ '(charging)' if bat is not none and bat > 0.05 else '(discharging)' if bat is not none and bat < -0.05 else '' }} | {{ kw((grid | abs) if grid is not none else none) }} {{ '(importing)' if grid is not none and grid > 0.05 else '(exporting)' if grid is not none and grid < -0.05 else '' }} |
+
+              Stored **{{ a.stored_kwh if a.stored_kwh is not none else '-' }}** of **{{ a.capacity_kwh if a.capacity_kwh is not none else '-' }} kWh** - export floor (minimum charge planned to) **{{ a.min_soc_pct | round(0) if a.min_soc_pct is not none else '-' }}%** - backup time **{{ a.backup_text or '-' }}**
+
+              Import **{{ a.import_price_c if a.import_price_c is not none else '-' }} c/kWh** - export **{{ a.export_price_c if a.export_price_c is not none else '-' }} c/kWh**
+          - type: markdown
+            title: Today's weather
+            content: |-
+              {% set e = 'sensor.powermax_weather_today' %}
+              {% set a = states[e].attributes if states[e] is not none else {} %}
+              {% if a.condition is none and a.high is none and a.sunrise is none %}
+              No weather data. Pick a weather entity in the PowerMax options.
+              {% else %}
+              {% if a.condition %}**{{ a.condition | replace('-', ' ') | replace('_', ' ') | capitalize }}**{% else %}**Conditions unknown**{% endif %}{% if a.temperature is not none %}, now {{ a.temperature | round(0) }}{{ a.temperature_unit }}{% endif %}{% if a.high is not none or a.low is not none %} - high {{ a.high | round(0) if a.high is not none else '-' }} / low {{ a.low | round(0) if a.low is not none else '-' }}{{ a.temperature_unit }}{% endif %}
+
+              Cloud cover (dawn to dusk) **{{ a.cloud_cover_avg_pct ~ '%' if a.cloud_cover_avg_pct is not none else 'not in forecast' }}**{% if a.cloud_peak_pct is not none %}, peaking at {{ a.cloud_peak_pct }}% around {{ a.cloud_peak_time }}{% endif %}
+
+              Sunrise {{ a.sunrise or '-' }}, sunset {{ a.sunset or '-' }}{% if a.daylight_minutes is not none %}, daylight {{ a.daylight_minutes // 60 }} h {{ a.daylight_minutes % 60 }} min{% endif %}
+              {% endif %}
+      - type: vertical-stack
+        cards:
+          - type: markdown
+            title: Optimiser plan
+            content: |-
+              {% set p = states['sensor.powermax_plan_summary'] %}
+              {% set a = p.attributes if p is not none else {} %}
+              {% set t = states['sensor.powermax_today_so_far'] %}
+              {% set ta = t.attributes if t is not none else {} %}
+              | Mode | Now | Next | Optimised | Remaining today | Saved today |
+              |---|---|---|---|---|---|
+              | {{ state_attr('sensor.powermax_right_now', 'mode') or '-' }} | {{ a.now_action or '-' }} | {{ (a.next_action ~ ' at ' ~ a.next_change) if a.next_action else 'No change planned' }} | {{ as_timestamp(p.state) | timestamp_custom('%H:%M') if p is not none and p.state not in ['unknown', 'unavailable'] else '-' }} | {{ '$%.2f' | format(ta.remaining_planned_cost) if ta.remaining_planned_cost is not none else '-' }} | {{ '$%.2f' | format(ta.saved_today) if ta.saved_today is not none else '-' }} |
+              {% set ws = a.windows or [] %}
+              {% if ws %}
+
+              | Window | Time | Length | Charge level | Battery | Grid | Avg price | Cost |
+              |---|---|---|---|---|---|---|---|
+              {% for w in ws -%}
+              | {{ 'Charge' if w.kind == 'charge' else 'Export' }} | {{ as_timestamp(w.start) | timestamp_custom('%a %H:%M') }}-{{ as_timestamp(w.end) | timestamp_custom('%H:%M') }} | {{ w.minutes // 60 }} h {{ w.minutes % 60 }} min | {{ w.soc_start_pct | int }}% to {{ w.soc_end_pct | int }}% | {{ w.battery_kwh }} kWh | {{ w.grid_kwh }} kWh | {{ w.avg_price_c if w.avg_price_c is not none else '-' }} c | ${{ '%.2f' | format(w.cost) }} |
+              {% endfor %}
+              {% else %}
+
+              No grid charging or exporting is planned in the next 24 hours.
+              {% endif %}
+      - type: markdown
+        title: Tariff today
+        content: |-
+          {% set a = state_attr('sensor.powermax_tariff_today', 'periods') %}
+          {% set name = state_attr('sensor.powermax_tariff_today', 'plan_name') %}
+          {% if a is none %}
+          No tariff configured.
+          {% else %}
+          {% if name %}**{{ name }}** - {% endif %}supply charge {{ state_attr('sensor.powermax_tariff_today', 'supply_charge_c_per_day') }} c/day, rates in c/kWh
+
+          | Period | Time | Import | Export | |
+          |---|---|---|---|---|
+          {% for p in a -%}
+          | {{ '**' ~ p.name ~ '**' if p.now else p.name }} | {{ p.start }}-{{ p.end }} | {{ p.import_c }} | {{ p.export_c }} | {{ ('now, ends in ' ~ (p.ends_in_min // 60 ~ ' h ' if p.ends_in_min >= 60 else '') ~ (p.ends_in_min % 60) ~ ' min') if p.now else '' }} |
+          {% endfor %}
+          {% endif %}
+      - type: markdown
+        title: Today so far
+        content: |-
+          {% set e = 'sensor.powermax_today_so_far' %}
+          {% set a = states[e].attributes if states[e] is not none else {} %}
+          {% macro usd(v) %}{{ '$%.2f' | format(v) if v is not none else '-' }}{% endmacro %}
+          | Grid cost | Export earnings | Average import cost | Projected bill today |
+          |---|---|---|---|
+          | {{ usd(a.import_cost) }} for {{ a.grid_imported_kwh if a.grid_imported_kwh is not none else '-' }} kWh | {{ usd(a.export_earnings) }} for {{ a.grid_exported_kwh if a.grid_exported_kwh is not none else '-' }} kWh | {{ a.avg_import_cost_c_per_kwh ~ ' c/kWh' if a.avg_import_cost_c_per_kwh is not none else '-' }} (month to date {{ a.month_avg_import_cost_c_per_kwh ~ ' c' if a.month_avg_import_cost_c_per_kwh is not none else '-' }}) | {{ usd(a.projected_bill) }} (incl. {{ usd(a.supply_charge) }} supply charge) |
+
+          {% if a.saved_today is not none %}**{{ 'Saved ' ~ usd(a.saved_today) ~ ' with the battery today' if a.saved_today >= 0 else 'Cost ' ~ usd(-a.saved_today) ~ ' more than no battery today' }}** - it would have cost {{ usd(a.without_battery_cost) }} without it (estimate from measured history).{% endif %}
+
+          | | kWh |
+          |---|---|
+          | Home used (incl. car) | {{ a.home_used_kwh }} |
+          | Battery charged | {{ a.battery_charged_kwh }} |
+          | Battery discharged | {{ a.battery_discharged_kwh }} |
+          | Grid imported | {{ a.grid_imported_kwh }} |
+          | Grid exported | {{ a.grid_exported_kwh }} |
+          | Solar generated | {{ a.solar_generated_kwh }} |
       - type: entities
-        title: Control
+        title: Battery controls
         entities:
           - entity: switch.powermax_plan_only
             name: Plan only (ON = no commands are sent to the battery or charger)

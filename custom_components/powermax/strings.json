@@ -14,7 +14,8 @@
           "load_includes_ev": "House load sensor includes the EV charger",
           "solcast_field": "Solcast estimate to plan with (all Solcast sensors are found automatically)",
           "default_load_kw": "Fallback house load until history exists",
-          "ev_soc_entity": "Car battery level sensor (optional)"
+          "ev_soc_entity": "Car battery level sensor (optional)",
+          "weather_entity": "Weather entity for the dashboard weather summary (optional; the first one with daily and hourly forecasts is used if blank)"
         }
       },
       "controls": {
@@ -91,7 +92,8 @@
           "load_includes_ev": "House load sensor includes the EV charger",
           "solcast_field": "Solcast estimate to plan with (all Solcast sensors are found automatically)",
           "default_load_kw": "Fallback house load until history exists",
-          "ev_soc_entity": "Car battery level sensor (optional)"
+          "ev_soc_entity": "Car battery level sensor (optional)",
+          "weather_entity": "Weather entity for the dashboard weather summary (optional; the first one with daily and hourly forecasts is used if blank)"
         }
       },
       "controls": {
@@ -203,6 +205,21 @@
       },
       "ev_soc": {
         "name": "EV state of charge (last known)"
+      },
+      "right_now": {
+        "name": "Right now"
+      },
+      "today_so_far": {
+        "name": "Today so far"
+      },
+      "tariff_today": {
+        "name": "Tariff today"
+      },
+      "plan_summary": {
+        "name": "Plan summary"
+      },
+      "weather_today": {
+        "name": "Weather today"
       }
     },
     "switch": {

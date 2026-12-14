@@ -39,6 +39,7 @@ from .const import (
     CONF_SOC_ENTITY,
     CONF_CAPACITY_ENTITY,
     CONF_EV_BATTERY_KWH,
+    CONF_WEATHER_ENTITY,
     CONF_GRID_EXPORT_LIMIT_ENTITY,
     CONF_GRID_IMPORT_LIMIT_ENTITY,
     CONF_EV_SOC_ENTITY,
@@ -79,6 +80,8 @@ from .core.solar_forecast import (
     parse_detailed_forecast,
     pv_for_slots,
 )
+from .core import summary as summ
+from .core import weather as wx
 from .core.tariff import Tariff, TariffError, TariffSchedule, parse_tariff
 from .executor import EV_CHARGING_THRESHOLD_KW, Decision, Executor
 
@@ -129,6 +132,14 @@ class PlanState:
     updated: datetime | None = None
     view: list[dict[str, Any]] = field(default_factory=list)
     ev_live: dict[str, Any] = field(default_factory=dict)  # latest live EV follower output
+    summary: dict[str, Any] = field(default_factory=dict)  # dashboard summaries (see build_summary)
+
+
+def _c(tariffs: TariffSchedule, local_now: datetime, idx: int) -> float | None:
+    try:
+        return round(tariffs.rates_at(local_now)[idx] * 100.0, 2)
+    except TariffError:
+        return None
 
 
 def to_kw(state) -> float | None:
@@ -185,6 +196,10 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
         self._history_store = Store(hass, 1, f"{DOMAIN}.history")
         self._settings_store = Store(hass, 1, f"{DOMAIN}.settings")
         self.data = PlanState()
+        self._last_inputs: PlanInputs | None = None
+        self._weather_cache: dict[str, Any] = {"day": None, "hourly": {}, "daily": [], "payload": None, "at": None, "stale": False}
+        self._stats_cache: list[tuple[datetime, float]] | None = None
+        self._stats_at: datetime | None = None
         self.max_charge_kw: float | None = None  # resolved at each plan; used by the executor
         self.max_discharge_kw: float | None = None
 
@@ -196,8 +211,6 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             self.settings.ev_soc_remaining_kwh = None
         if (raw := await self._history_store.async_load()) is not None:
             self.history = [SlotRecord.from_dict(r) for r in raw.get("records", [])]
-        self._stats_cache: list[tuple[datetime, float]] | None = None
-        self._stats_at: datetime | None = None
         if (raw := await self._tariff_store.async_load()) is not None:
             self.tariffs = TariffSchedule.from_list(raw.get("versions", []))
         if not self.tariffs.versions and (initial := self.config.get(CONF_INITIAL_TARIFF)):
@@ -607,6 +620,7 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             import_limit_kw=import_limit,
             export_limit_kw=export_limit,
         )
+        self._last_inputs = inputs
         return inputs, basis, missing
 
     async def _async_update_data(self) -> PlanState:
@@ -637,6 +651,8 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
                 if state.decision and msgs:
                     state.decision.messages.extend(msgs)
             state.view = self.build_view(state.plan, now)
+            state.summary = previous.summary if previous.summary else {}
+            state.summary = await self.async_build_summary(state.plan, now) or state.summary
             return state
 
         self._last_good_plan = now
@@ -645,7 +661,161 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
         state.ev_live = previous.ev_live
         state.decision = await self.executor.async_apply(plan.slots[0], now)
         state.view = self.build_view(plan, now)
+        state.summary = await self.async_build_summary(plan, now)
         return state
+
+    # ------------------------------------------------------------------ summaries
+    def _live_kw(self, key: str) -> float | None:
+        v = to_kw(self._state(key))
+        return None if v is None else round(v, 3)
+
+    async def async_build_summary(self, plan: Plan | None, now: datetime) -> dict[str, Any]:
+        """Dashboard summaries; every part degrades to None rather than raising."""
+        tz = dt_util.get_default_time_zone()
+        local_now = dt_util.as_local(now)
+        out: dict[str, Any] = {}
+        inputs = self._last_inputs
+        slots = plan.slots if plan else []
+
+        try:
+            tariff = self.tariffs.tariff_for(local_now.date())
+            out["tariff"] = summ.tariff_today(tariff, now, tz)
+            supply = tariff.supply_charge_per_day
+        except TariffError:
+            out["tariff"], supply = None, 0.0
+
+        remaining = summ.remaining_plan_cost(slots, now, tz) if slots else None
+        out["today"] = summ.today_summary(self.history, now, tz, supply, remaining)
+
+        head, sub = summ.headline(slots, tz, self.min_soc_pct) if slots else ("No plan yet.", "")
+        soc = None
+        soc_state = self._state(CONF_SOC_ENTITY)
+        if soc_state is not None and soc_state.state not in _BAD:
+            try:
+                soc = float(soc_state.state)
+            except ValueError:
+                pass
+        capacity = inputs.battery.capacity_kwh if inputs else None
+        stored = soc / 100.0 * capacity if soc is not None and capacity else None
+        backup = (
+            summ.backup_hours(stored, inputs.load_kw)
+            if stored is not None and inputs
+            else None
+        )
+        battery_kw = self._live_kw(CONF_BATTERY_POWER_ENTITY)
+        grid_kw = self._live_kw(CONF_GRID_POWER_ENTITY)
+        out["right_now"] = {
+            "soc_pct": soc,
+            "headline": head,
+            "subtext": sub,
+            "mode": "Monitoring" if self.settings.plan_only else "Live control",
+            "stored_kwh": None if stored is None else round(stored, 1),
+            "capacity_kwh": None if capacity is None else round(capacity, 1),
+            "min_soc_pct": self.min_soc_pct,
+            "backup_hours": None if backup is None else round(backup, 1),
+            "backup_text": "more than 24 h" if stored is not None and backup is None else (
+                None if backup is None else f"about {backup:.0f} h" if backup >= 2 else f"about {backup * 60:.0f} min"
+            ),
+            "solar_kw": self._live_kw(CONF_PV_ENTITY),
+            "home_kw": self._live_kw(CONF_LOAD_ENTITY),
+            "battery_kw": battery_kw,  # + charging / - discharging
+            "grid_kw": grid_kw,  # + importing / - exporting
+            "import_price_c": _c(self.tariffs, local_now, 0),
+            "export_price_c": _c(self.tariffs, local_now, 1),
+        }
+
+        out["plan"] = {
+            "generated_at": plan.generated_at.isoformat() if plan else None,
+            "now_action": summ.ACTION_TEXT[slots[0].action] if slots else None,
+            "next_action": next(
+                (summ.ACTION_TEXT[s.action] for s in slots if s.action is not slots[0].action), None
+            )
+            if slots
+            else None,
+            "next_change": next(
+                (s.start.astimezone(tz).strftime("%H:%M") for s in slots if s.action is not slots[0].action),
+                None,
+            )
+            if slots
+            else None,
+            "windows": summ.plan_windows(slots),
+        }
+        out["weather"] = await self._async_weather(now)
+        return out
+
+    async def _async_weather(self, now: datetime) -> dict[str, Any] | None:
+        """Today's weather from a HA weather entity and the sun; cached 30 min."""
+        import time
+
+        from homeassistant.helpers.sun import get_astral_event_date
+
+        tz = dt_util.get_default_time_zone()
+        today = dt_util.as_local(now).date()
+        cache = self._weather_cache
+        if cache["day"] != today.isoformat():
+            cache.update(day=today.isoformat(), hourly={}, daily=[], payload=None, at=None)
+        ttl = 60 if cache["stale"] else 1800
+        if cache["payload"] is not None and cache["at"] is not None and time.monotonic() - cache["at"] < ttl:
+            return cache["payload"]
+
+        state = self._pick_weather_state()
+        current: dict[str, Any] = {}
+        cache["stale"] = False
+        if state is not None:
+            supported = int(state.attributes.get("supported_features") or 0)
+            for kind, bit in (("daily", 1), ("hourly", 2)):
+                if supported and not supported & bit:
+                    continue
+                rows = await self._weather_forecast(state.entity_id, kind)
+                if rows is None:
+                    cache["stale"] = True
+                elif kind == "daily":
+                    cache["daily"] = rows
+                else:
+                    cache["hourly"] = wx.merge_hourly(cache["hourly"], rows, today, tz)
+            current = {
+                "source": state.entity_id,
+                "condition": state.state,
+                "temperature": state.attributes.get("temperature"),
+                "temperature_unit": state.attributes.get("temperature_unit"),
+            }
+        sun: dict[str, datetime | None] = {}
+        for event in ("dawn", "sunrise", "sunset", "dusk"):
+            try:
+                sun[event] = get_astral_event_date(self.hass, event, today)
+            except Exception:  # polar day/night or no location configured
+                sun[event] = None
+        payload = wx.summarize(
+            day=today, tz=tz, daily=cache["daily"], hourly_seen=cache["hourly"], sun=sun, current=current
+        )
+        payload["forecast_stale"] = cache["stale"]
+        cache.update(payload=payload, at=time.monotonic())
+        return payload
+
+    def _pick_weather_state(self):
+        configured = self.config.get(CONF_WEATHER_ENTITY)
+        if configured:
+            st = self.hass.states.get(configured)
+            if st is not None and st.state not in _BAD:
+                return st
+        usable = [s for s in self.hass.states.async_all("weather") if s.state not in _BAD]
+        both = [s for s in usable if int(s.attributes.get("supported_features") or 0) & 3 == 3]
+        return (sorted(both, key=lambda s: s.entity_id) or sorted(usable, key=lambda s: s.entity_id) or [None])[0]
+
+    async def _weather_forecast(self, entity_id: str, kind: str) -> list[dict[str, Any]] | None:
+        import asyncio
+
+        try:
+            async with asyncio.timeout(10):
+                resp = await self.hass.services.async_call(
+                    "weather", "get_forecasts", {"entity_id": entity_id, "type": kind},
+                    blocking=True, return_response=True,
+                )
+        except Exception as err:  # unsupported type or provider error
+            _LOGGER.debug("weather.get_forecasts %s failed for %s: %s", kind, entity_id, err)
+            return None
+        forecast = (resp or {}).get(entity_id, {}).get("forecast")
+        return forecast if isinstance(forecast, list) else []
 
     # ------------------------------------------------------------------ dashboard
     def build_view(self, plan: Plan | None, now: datetime) -> list[dict[str, Any]]:

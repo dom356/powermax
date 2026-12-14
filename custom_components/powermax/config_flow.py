@@ -52,6 +52,7 @@ from .const import (
     CONF_SOC_ENTITY,
     CONF_CAPACITY_ENTITY,
     CONF_EV_BATTERY_KWH,
+    CONF_WEATHER_ENTITY,
     CONF_GRID_EXPORT_LIMIT_ENTITY,
     CONF_GRID_IMPORT_LIMIT_ENTITY,
     CONF_EV_SOC_ENTITY,
@@ -103,6 +104,7 @@ def _schema(step: str, d: dict[str, Any]) -> vol.Schema:
                 _field(CONF_EV_POWER_ENTITY, d): _ent("sensor"),
                 _field(CONF_LOAD_INCLUDES_EV, d): bool,
                 _field(CONF_EV_SOC_ENTITY, d, optional=True): _ent("sensor"),
+                _field(CONF_WEATHER_ENTITY, d, optional=True): _ent("weather"),
                 _field(CONF_SOLCAST_FIELD, d): SelectSelector(
                     SelectSelectorConfig(options=["pv_estimate", "pv_estimate10", "pv_estimate90"])
                 ),

@@ -66,6 +66,7 @@ Change any of this later from **Configure** on the integration.
 Rates are entered as retailers publish them: **cents** per kWh and **cents** per day.
 
 ```yaml
+name: Your retailer plan   # optional, shown on the dashboard
 effective_from: 2026-07-01
 supply_c_per_day: 105.0
 periods:
@@ -132,6 +133,11 @@ charger current entity. Amps = kW × 1000 / (voltage × phases).
 | `sensor.powermax_planned_cost_24h` | Energy cost plus supply charge ($) |
 | `sensor.powermax_planned_saving_24h` | Versus the same day with no battery strategy (the planned EV load is included in both) |
 | `sensor.powermax_planned_ev_energy_24h` | Planned EV energy (kWh) |
+| `sensor.powermax_right_now` | State of charge (%). Attributes: headline, mode, stored / capacity kWh, export floor (the minimum charge planned to), backup time, live solar / home / battery / grid kW, current prices. Backup time is stored energy divided through the forecast load until it runs out, ignoring solar, losses and any reserve. |
+| `sensor.powermax_plan_summary` | When the plan was last optimised. Attributes: now / next action and the grid charge and export windows. |
+| `sensor.powermax_tariff_today` | Current tariff period. Attributes: the day's periods, plan name, supply charge. |
+| `sensor.powermax_today_so_far` | Net grid cost today ($). Attributes: energy totals, import cost, export earnings, average import price, projected bill, and "saved today", which re-prices today's measured history as if there were no battery (an estimate that ignores grid limits). |
+| `sensor.powermax_weather_today` | Condition from the weather entity chosen in Configure (or the first one with daily and hourly forecasts). Display only, the optimiser does not use it. Cloud cover is gathered through the day, as hourly forecasts only start from the current hour. |
 | `sensor.powermax_import_price`, `..._export_price` | Current tariff rates ($/kWh) |
 | `sensor.powermax_ev_target_power` | Live EV power target (kW) from the solar-following loop |
 | `sensor.powermax_history_collected` | Days of usable history gathered |

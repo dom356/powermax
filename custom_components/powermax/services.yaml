@@ -3,6 +3,7 @@ set_tariff:
     tariff_yaml:
       required: true
       example: |
+        name: Retailer plan name
         effective_from: 2026-07-01
         supply_c_per_day: 105.0
         periods:

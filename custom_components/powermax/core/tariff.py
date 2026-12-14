@@ -5,6 +5,7 @@ and converted to dollars internally.
 
 Example document::
 
+    name: Retailer plan name      # optional; shown on the dashboard
     effective_from: 2026-07-01
     supply_c_per_day: 105.0
     periods:
@@ -65,6 +66,7 @@ class Tariff:
     effective_from: date
     supply_charge_per_day: float  # $/day
     periods: tuple[TariffPeriod, ...]
+    name: str = ""  # optional plan name, display only
 
     def rates_at(self, local_dt: datetime) -> tuple[float, float]:
         """Return (import $/kWh, export $/kWh) for the slot containing local_dt."""
@@ -206,7 +208,8 @@ def parse_tariff(data: dict[str, Any]) -> Tariff:
                         raise TariffError(f"No period covers {when}")
                     raise TariffError(f"Periods overlap at {when}: {', '.join(hits)}")
 
-    return Tariff(eff, supply, tuple(periods))
+    plan_name = data.get("name")
+    return Tariff(eff, supply, tuple(periods), str(plan_name).strip() if plan_name else "")
 
 
 def parse_tariff_yaml(text: str) -> Tariff:
@@ -223,6 +226,7 @@ def parse_tariff_yaml(text: str) -> Tariff:
 def tariff_to_dict(tariff: Tariff) -> dict[str, Any]:
     """Serialise back into the user-facing document format."""
     return {
+        **({"name": tariff.name} if tariff.name else {}),
         "effective_from": tariff.effective_from.isoformat(),
         "supply_c_per_day": round(tariff.supply_charge_per_day * 100, 6),
         "periods": [
@@ -290,6 +294,7 @@ EXAMPLE_TARIFF_YAML = """\
 # Replace these example values with the rates from your retailer's current
 # plan. Rates are in CENTS per kWh; the supply charge is in CENTS per day.
 # Every 5-minute slot of every day must be covered by exactly one period.
+# name: Your retailer plan name   (optional; shown on the dashboard)
 effective_from: 2026-07-01
 supply_c_per_day: 100.0
 periods:
