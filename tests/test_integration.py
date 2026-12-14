@@ -300,8 +300,8 @@ async def test_ev_live_surplus_leaves_room_for_battery_and_respects_price(hass, 
 
     c.update_settings(ev_max_price=0.50)
     await hass.async_block_till_done()
-    slot = c.data.plan.slots[0]
-    slot.charge_kw, slot.grid_charge_kw = 3.0, 0.0  # plan keeps 3 kW of the sun for the battery
+    for slot in c.data.plan.slots:  # all slots: the test clock may cross a 5-minute boundary
+        slot.charge_kw, slot.grid_charge_kw = 3.0, 0.0  # plan keeps 3 kW of the sun for the battery
     await c._async_ev_control(now + timedelta(seconds=30))
     assert c.data.ev_live["battery_solar_reserved_kw"] == 3.0
     assert c.data.ev_live["live_solar_surplus_kw"] == pytest.approx(2.5)  # 6 - 0.5 - 3
