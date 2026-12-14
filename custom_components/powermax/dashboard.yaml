@@ -23,12 +23,25 @@ views:
           - sensor.powermax_plan
           - sensor.powermax_battery_action
           - sensor.powermax_history_collected
+          - entity: number.powermax_battery_minimum_state_of_charge
+            name: Minimum battery state of charge to plan to
       - type: entities
         title: Next 24 hours
         entities:
           - sensor.powermax_planned_grid_import_24h
           - sensor.powermax_planned_grid_export_24h
-          - sensor.powermax_planned_cost_24h
+          - entity: sensor.powermax_planned_cost_24h
+            name: Planned cost (energy + daily supply charge)
+          - type: attribute
+            entity: sensor.powermax_planned_cost_24h
+            attribute: energy_cost
+            name:   of which energy
+            suffix: $
+          - type: attribute
+            entity: sensor.powermax_planned_cost_24h
+            attribute: supply_cost
+            name:   of which daily supply charge
+            suffix: $
           - sensor.powermax_planned_saving_24h
           - sensor.powermax_planned_ev_energy_24h
           - sensor.powermax_import_price
@@ -140,34 +153,3 @@ views:
             yaxis_id: price
             data_generator: |
               return (entity.attributes.slots || []).map(s => [new Date(s.t).getTime(), s.pe * 100]);
-
-      - type: markdown
-        title: Plan, next 24 hours (core cards only; every 30 min shown, planned at 5-min resolution)
-        content: >-
-          {% set slots = state_attr('sensor.powermax_plan', 'slots') or [] %}
-          {% set names = {'charge_grid': 'Charge from grid', 'discharge_export': 'Discharge / export', 'hold': 'Hold (self consumption)', 'self_consumption': 'Self-consumption'} %}
-
-          | Time | Battery | Solar | Load | Grid | Batt | EV | SoC | Import |
-
-          |---|---|---|---|---|---|---|---|---|
-
-          {% for s in slots if s.kind == 'plan' and (as_timestamp(s.t) | timestamp_custom('%M') | int) in [0, 30] -%}
-
-          | {{ as_timestamp(s.t) | timestamp_custom('%a %H:%M') }} | {{ names.get(s.act, s.act) }} | {{ s.pv }} | {{ s.load }} | {{ (s.imp - s.exp) | round(2) }} | {{ s.bat }} | {{ s.ev }} | {{ s.soc }}% | {{ (s.pi * 100) | round(1) }}c |
-
-          {% endfor %}
-
-      - type: markdown
-        title: Actual, past 12 hours (every 30 min shown)
-        content: >-
-          {% set slots = state_attr('sensor.powermax_plan', 'slots') or [] %}
-
-          | Time | Solar | Load | Grid | Batt | EV | SoC | Import |
-
-          |---|---|---|---|---|---|---|---|
-
-          {% for s in slots if s.kind == 'actual' and (as_timestamp(s.t) | timestamp_custom('%M') | int) in [0, 30] -%}
-
-          | {{ as_timestamp(s.t) | timestamp_custom('%a %H:%M') }} | {{ s.pv }} | {{ s.load }} | {{ (s.imp - s.exp) | round(2) }} | {{ s.bat }} | {{ s.ev }} | {{ s.soc if s.soc is not none else '-' }}% | {{ (s.pi * 100) | round(1) }}c |
-
-          {% endfor %}

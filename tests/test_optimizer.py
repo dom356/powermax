@@ -175,3 +175,35 @@ def test_solve_time_at_five_minute_resolution_is_acceptable():
     elapsed = time.perf_counter() - t0
     assert plan.status == "optimal"
     assert elapsed < 15.0, f"solve took {elapsed:.1f}s"
+
+
+def test_never_exports_battery_energy_at_zero_price():
+    # Full battery, no solar, free export and flat import: discharging to the grid
+    # would be pure waste, so nothing may be exported.
+    plan = optimise(make(soc=9.5, export=0.0, prices=[0.30] * N))
+    assert max(s.export_kw for s in plan.slots) < 1e-6
+
+
+def test_zero_price_export_only_from_solar_surplus_when_battery_full():
+    pv = [4.0] * N
+    plan = optimise(make(pv=pv, soc=10.0, load=0.5, export=0.0, prices=[0.30] * N))
+    for s in plan.slots:
+        assert s.export_kw <= 3.5 + 1e-6  # never more than the solar surplus
+    assert plan.slots[0].export_kw == pytest.approx(3.5, abs=1e-3)  # battery full
+
+
+def test_zero_price_surplus_charges_battery_before_exporting():
+    pv = [4.0] * 12 + [0.0] * (N - 12)
+    plan = optimise(make(pv=pv, soc=2.0, load=0.5, export=0.0, prices=[0.30] * N))
+    assert plan.slots[0].export_kw < 1e-6
+    assert plan.slots[0].charge_kw == pytest.approx(3.5, abs=1e-3)
+
+
+def test_grid_import_and_export_limits_are_respected():
+    pv = [8.0] * 144 + [0.0] * (N - 144)
+    plan = optimise(
+        make(pv=pv, soc=10.0, load=0.5, export=0.10, import_limit_kw=2.0, export_limit_kw=3.0)
+    )
+    assert plan.status == "optimal"
+    assert max(s.export_kw for s in plan.slots) <= 3.0 + 1e-6
+    assert max(s.import_kw for s in plan.slots) <= 2.0 + 1e-6

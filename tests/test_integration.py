@@ -363,6 +363,17 @@ async def test_ev_settings_drive_plan(hass, calls):
     assert hass.states.get("number.powermax_ev_energy_needed").state == "8.0"
 
 
+async def test_min_soc_number_defaults_to_config_and_drives_plan(hass, calls):
+    entry = await _setup(hass, calls)
+    c = entry.runtime_data
+    state = hass.states.get("number.powermax_battery_minimum_state_of_charge")
+    assert float(state.state) == c.config["battery_min_soc_pct"]
+    c.update_settings(battery_min_soc_pct=35.0)
+    await hass.async_block_till_done()
+    assert c.min_soc_pct == 35.0
+    assert hass.states.get(state.entity_id).state == "35.0"
+
+
 async def test_config_flow_end_to_end(hass):
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert result["step_id"] == "telemetry"

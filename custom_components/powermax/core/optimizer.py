@@ -40,6 +40,11 @@ _LOGGER = logging.getLogger(__name__)
 
 EPS_KW = 0.05  # below this, treat a flow as zero for classification
 BIG = 1e30
+ZERO_PRICE = 1e-9  # export at or below this ($/kWh) earns nothing
+# Tie-breakers ($/kWh): battery and car take surplus solar first, then export at 0c,
+# and only then is solar curtailed.
+ZERO_PRICE_EXPORT_PENALTY = 1e-3
+CURTAIL_COST_PER_KWH = 2e-3
 
 
 def classify(
@@ -118,7 +123,8 @@ def optimise(inputs: PlanInputs) -> Plan:
     # ---- column layout -------------------------------------------------------
     c_imp, c_exp, c_ch, c_dis, c_ev, c_soc = (k * n for k in range(6))
     c_unmet = 6 * n
-    c_on = 6 * n + 1
+    c_curt = 6 * n + 1  # solar curtailed (not produced) when it cannot be used or sold
+    c_on = 7 * n + 1
     n_cols = c_on + (n if use_binaries else 0)
 
     cost = np.zeros(n_cols)
@@ -129,6 +135,11 @@ def optimise(inputs: PlanInputs) -> Plan:
     for t in range(n):
         cost[c_imp + t] = inputs.import_price[t] * dt
         cost[c_exp + t] = -inputs.export_price[t] * dt
+        # Curtailing costs slightly more than a worthless export, so surplus solar
+        # is exported at 0c (or less is never forced) only after the battery and car
+        # have taken what they can.
+        cost[c_curt + t] = CURTAIL_COST_PER_KWH * dt
+        upper[c_curt + t] = max(0.0, inputs.pv_kw[t])
         cost[c_ch + t] = bat.cycle_cost_per_kwh * dt
         cost[c_dis + t] = bat.cycle_cost_per_kwh * dt
         # Physical caps keep the model bounded even if a tariff has export > import.
@@ -142,6 +153,11 @@ def optimise(inputs: PlanInputs) -> Plan:
             if inputs.export_limit_kw is not None
             else max_export
         )
+        if inputs.export_price[t] <= ZERO_PRICE:
+            # Never sell stored energy for nothing: at 0c (or below) the only thing
+            # allowed to reach the grid is the solar surplus over the house load.
+            upper[c_exp + t] = min(upper[c_exp + t], max(0.0, inputs.pv_kw[t] - inputs.load_kw[t]))
+            cost[c_exp + t] += ZERO_PRICE_EXPORT_PENALTY * dt
         upper[c_ch + t] = bat.max_charge_kw
         upper[c_dis + t] = bat.max_discharge_kw
         upper[c_ev + t] = ev.max_kw if (ev_active and t < deadline) else 0.0
@@ -177,6 +193,7 @@ def optimise(inputs: PlanInputs) -> Plan:
                 (c_dis + t, 1.0),
                 (c_ch + t, -1.0),
                 (c_ev + t, -1.0),
+                (c_curt + t, -1.0),
             ],
             inputs.load_kw[t] - inputs.pv_kw[t],
             inputs.load_kw[t] - inputs.pv_kw[t],

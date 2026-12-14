@@ -45,7 +45,9 @@
           "battery_cycle_cost_per_kwh": "Battery wear cost per kWh",
           "battery_capacity_entity": "Battery capacity sensor (kWh)",
           "battery_max_charge_entity": "Maximum charge rate sensor (kW)",
-          "battery_max_discharge_entity": "Maximum discharge rate sensor (kW)"
+          "battery_max_discharge_entity": "Maximum discharge rate sensor (kW)",
+          "grid_import_limit_entity": "Grid import limit (kW) - cap on power drawn from the grid",
+          "grid_export_limit_entity": "Grid export limit (kW) - cap on power sent to the grid"
         },
         "description": "Pick the Sigenergy sensors so PowerMax follows your system. The typed values are only used if a sensor is unavailable."
       },
@@ -120,7 +122,9 @@
           "battery_cycle_cost_per_kwh": "Battery wear cost per kWh",
           "battery_capacity_entity": "Battery capacity sensor (kWh)",
           "battery_max_charge_entity": "Maximum charge rate sensor (kW)",
-          "battery_max_discharge_entity": "Maximum discharge rate sensor (kW)"
+          "battery_max_discharge_entity": "Maximum discharge rate sensor (kW)",
+          "grid_import_limit_entity": "Grid import limit (kW) - cap on power drawn from the grid",
+          "grid_export_limit_entity": "Grid export limit (kW) - cap on power sent to the grid"
         },
         "description": "Pick the Sigenergy sensors so PowerMax follows your system. The typed values are only used if a sensor is unavailable."
       },
@@ -225,6 +229,9 @@
       },
       "ev_target_soc": {
         "name": "EV target state of charge"
+      },
+      "battery_min_soc": {
+        "name": "Battery minimum state of charge"
       }
     },
     "time": {

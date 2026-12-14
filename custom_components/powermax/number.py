@@ -15,7 +15,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: PowerMaxConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     c = entry.runtime_data
-    async_add_entities([EvEnergyNeeded(c), EvTargetSoc(c), EvMaxPrice(c)])
+    async_add_entities([EvEnergyNeeded(c), EvTargetSoc(c), EvMaxPrice(c), BatteryMinSoc(c)])
 
 
 class EvEnergyNeeded(PowerMaxEntity, NumberEntity):
@@ -80,3 +80,23 @@ class EvMaxPrice(PowerMaxEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         self.coordinator.update_settings(ev_max_price=value)
+
+
+class BatteryMinSoc(PowerMaxEntity, NumberEntity):
+    """Lowest battery state of charge the plan may discharge to."""
+
+    _attr_native_min_value = 0
+    _attr_native_max_value = 90
+    _attr_native_step = 1
+    _attr_mode = NumberMode.BOX
+    _attr_native_unit_of_measurement = "%"
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator, "battery_min_soc")
+
+    @property
+    def native_value(self) -> float:
+        return self.coordinator.min_soc_pct
+
+    async def async_set_native_value(self, value: float) -> None:
+        self.coordinator.update_settings(battery_min_soc_pct=value)

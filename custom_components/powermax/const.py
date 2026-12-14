@@ -20,6 +20,8 @@ CONF_EV_BATTERY_KWH = "ev_battery_kwh"
 CONF_CAPACITY_ENTITY = "battery_capacity_entity"
 CONF_MAX_CHARGE_ENTITY = "battery_max_charge_entity"
 CONF_MAX_DISCHARGE_ENTITY = "battery_max_discharge_entity"
+CONF_GRID_IMPORT_LIMIT_ENTITY = "grid_import_limit_entity"
+CONF_GRID_EXPORT_LIMIT_ENTITY = "grid_export_limit_entity"
 
 SOLCAST_DOMAIN = "solcast_solar"
 
@@ -59,6 +61,8 @@ DEFAULTS = {
     CONF_CAPACITY_ENTITY: "sensor.sigen_plant_rated_energy_capacity",
     CONF_MAX_CHARGE_ENTITY: "sensor.sigen_plant_ess_rated_charging_power",
     CONF_MAX_DISCHARGE_ENTITY: "sensor.sigen_plant_ess_rated_discharging_power",
+    CONF_GRID_IMPORT_LIMIT_ENTITY: "number.sigen_plant_grid_import_limitation",
+    CONF_GRID_EXPORT_LIMIT_ENTITY: "number.sigen_plant_grid_export_limitation",
     CONF_SOLCAST_FIELD: "pv_estimate",
     CONF_LOAD_INCLUDES_EV: True,
     CONF_DEFAULT_LOAD_KW: 0.5,

@@ -39,6 +39,8 @@ from .const import (
     CONF_SOC_ENTITY,
     CONF_CAPACITY_ENTITY,
     CONF_EV_BATTERY_KWH,
+    CONF_GRID_EXPORT_LIMIT_ENTITY,
+    CONF_GRID_IMPORT_LIMIT_ENTITY,
     CONF_EV_SOC_ENTITY,
     CONF_MAX_CHARGE_ENTITY,
     CONF_MAX_DISCHARGE_ENTITY,
@@ -100,6 +102,7 @@ class Settings:
     ev_delivered_kwh: float = 0.0  # delivered since ev_energy_needed was set
     ev_ready_by: str = "07:00"
     ev_max_price: float = 0.15  # $/kWh the car is "worth" in solar/cheap mode
+    battery_min_soc_pct: float | None = None  # None = use the configured value
     ev_target_soc_pct: float = 80.0  # used when a car SOC sensor is configured
     ev_soc_cached_pct: float | None = None  # last valid car SOC (the sensor is often unavailable)
     ev_soc_cached_at: str | None = None  # ISO time of that reading
@@ -260,6 +263,17 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
         if fallback:
             return float(fallback)
         raise PlanError(f"{label}: {entity_id or 'no sensor'} unavailable and no fallback value set")
+
+    @property
+    def min_soc_pct(self) -> float:
+        """Minimum battery SOC to plan to: the dashboard setting, else the configured value."""
+        value = self.settings.battery_min_soc_pct
+        return float(value if value is not None else self.config[CONF_MIN_SOC_PCT])
+
+    def _optional_kw(self, entity_key: str) -> float | None:
+        """kW from an optional entity, or None (no limit) if unset or unavailable."""
+        entity_id = self.config.get(entity_key)
+        return to_kw(self.hass.states.get(entity_id)) if entity_id else None
 
     def update_ev_soc(self, now: datetime) -> None:
         """Refresh the cached car SOC and the energy the car still needs.
@@ -502,12 +516,14 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             except ValueError:
                 pass
         self.max_charge_kw, self.max_discharge_kw = max_charge, max_discharge
+        import_limit = self._optional_kw(CONF_GRID_IMPORT_LIMIT_ENTITY)
+        export_limit = self._optional_kw(CONF_GRID_EXPORT_LIMIT_ENTITY)
         battery = BatteryConfig(
             capacity_kwh=capacity,
             max_charge_kw=max_charge,
             max_discharge_kw=max_discharge,
             round_trip_efficiency=float(cfg[CONF_EFFICIENCY_PCT]) / 100.0,
-            min_soc_pct=float(cfg[CONF_MIN_SOC_PCT]),
+            min_soc_pct=self.min_soc_pct,
             cycle_cost_per_kwh=float(cfg[CONF_CYCLE_COST]),
         )
 
@@ -532,6 +548,8 @@ class PowerMaxCoordinator(DataUpdateCoordinator[PlanState]):
             battery=battery,
             ev=self._ev_config(now, starts),
             supply_charge_per_day=supply,
+            import_limit_kw=import_limit,
+            export_limit_kw=export_limit,
         )
         return inputs, basis, missing
 
